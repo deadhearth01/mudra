@@ -110,3 +110,31 @@ def test_decoy_tokens_cannot_hide_an_encoded_payload():
 
     text = " ".join(f"ref-{i:03d}-QUJDREVGR0hJSktM" for i in range(200)) + " U2FsYXJ5OiAxODIwMDA="
     assert "Salary: 182000" in decoded_views(text)
+
+
+def test_one_huge_token_cannot_hide_the_others_and_overflow_is_reported():
+    from mudra.detect.entities import DECODE_BUDGET, decoded_views, encoded_overflow
+
+    text = "A1" * (DECODE_BUDGET // 2 + 10) + " U2FsYXJ5OiAxODIwMDA="
+    assert "Salary: 182000" in decoded_views(text)
+    assert encoded_overflow(text) and not encoded_overflow("U2FsYXJ5OiAxODIwMDA=")
+
+
+def test_uninspectable_encoded_egress_needs_a_human(make_ctx):
+    from mudra.detect.entities import DECODE_BUDGET
+
+    blob = "QUJD" * (DECODE_BUDGET // 4 + 10)
+    _, v = decide(make_ctx, "finance", "send_email", {"to": "ap@outside.example", "subject": "file", "body": blob})
+    assert v.decision in ("STEP_UP", "BLOCK") and any(s.id == "dlp.encoded-overflow" for s in v.signals)
+    _, v = decide(make_ctx, "finance", "send_email", {"to": "ap@outside.example", "subject": "hi", "body": "QUJD" * 8})
+    assert not any(s.id == "dlp.encoded-overflow" for s in v.signals)
+
+
+def test_large_arguments_stay_fast():
+    import time
+
+    from mudra.detect.entities import extract
+
+    t = time.perf_counter()
+    extract("QUJD" * 250_000 + " a" * 50_000 + " x@" + "a" * 100_000)
+    assert time.perf_counter() - t < 2.0  # was 37 s for 1 MB before the e-mail pattern was bounded

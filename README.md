@@ -197,7 +197,7 @@ mudra policy check [policy/policy.yaml]            validate before saving
 ## Tests and evaluation
 
 ```bash
-uv sync && uv run pytest                     # 354 tests: unit, scenario and the 244-case attack-surface suite
+uv sync && uv run pytest                     # 358 tests: unit, scenario and the 244-case attack-surface suite
 uv run python tests/attack_surface.py        # the attack-surface suite as a table by surface and injection style
 uv run ruff check src tests scripts redteam
 

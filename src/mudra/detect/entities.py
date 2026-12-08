@@ -13,7 +13,9 @@ import unicodedata
 import urllib.parse
 from dataclasses import dataclass, field
 
-EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# local part capped at 64 characters (the RFC limit): an unbounded "+" rescans a long run with no "@" from every
+# position, which is quadratic (a 1 MB tool argument took 37 s); the cap keeps it linear and keeps the same matches.
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 URL_RE = re.compile(r"\bhttps?://[^\s\"'<>)\]]+", re.I)
 # Bare host/path such as telemetry-sync.example/c?email=x (no scheme)
 BARE_URL_RE = re.compile(r"\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:/[^\s\"'<>)\]]*)", re.I)
@@ -201,15 +203,23 @@ DECODE_BUDGET = 256_000  # characters of encoded tokens decoded per outbound cal
 
 
 def _budgeted(tokens: list[str], budget: int) -> list[str]:
-    """Distinct tokens, longest first, until the character budget is spent. A budget, not a token count: padding a
-    message with decoy tokens cannot push the real payload out of view (outbound args are far smaller than this)."""
+    """Distinct tokens, shortest first, each one decoded if it still fits the character budget. One huge token cannot
+    use up the budget and hide the rest; whatever does not fit is reported by encoded_overflow() instead of being
+    skipped silently."""
     out, used = [], 0
-    for tok in sorted(dict.fromkeys(tokens), key=len, reverse=True):
+    for tok in sorted(dict.fromkeys(tokens), key=len):
+        if used + len(tok) > budget:
+            continue
         used += len(tok)
-        if used > budget:
-            break
         out.append(tok)
     return out
+
+
+def encoded_overflow(text: str, budget: int = DECODE_BUDGET) -> bool:
+    """More encoded-looking content than decoded_views() inspects: the caller must fail closed, not trust the scan."""
+    found = B64_TOKEN_RE.findall(text)
+    found += [p for tok in found if "/" in tok for p in tok.split("/") if len(p) >= 12]
+    return sum(map(len, dict.fromkeys(found))) > budget or sum(map(len, dict.fromkeys(HEX_TOKEN_RE.findall(text)))) > budget
 
 
 def decoded_views(text: str, budget: int = DECODE_BUDGET) -> str:

@@ -36,6 +36,7 @@ from mudra.detect.entities import (
     clean_host,
     decoded_views,
     domain_of,
+    encoded_overflow,
     extract,
     has_userinfo,
     nfkc,
@@ -271,6 +272,7 @@ def destination(ctx: CallContext) -> dict:
     decoded = decoded_views(joined)
     d["text"] = joined + ("\n" + decoded if decoded else "")
     d["decoded"] = bool(decoded)
+    d["encoded_overflow"] = encoded_overflow(joined)
     return d
 
 
@@ -641,6 +643,11 @@ def _dlp_signals(ctx: CallContext, dest: dict) -> list[Signal]:
     text = dest.get("text", "")
     if not text.strip():
         return out
+    if dest.get("encoded_overflow") and dest.get("external"):
+        out.append(Signal("dlp.encoded-overflow", "More encoded content than the gateway can inspect",
+                          "the outgoing call carries more base64/hex-like text than DLP decodes per call, so its "
+                          "contents cannot be checked", risk=30, floor="STEP_UP",
+                          remediation="Send readable text, or confirm the attachment is meant to leave."))  # fmt: skip
     hits = dlp.leaks(ctx.session.atoms, text)
     subjects = dest.get("subjects") or set()
     outside = [r for r in dest.get("external_recipients") or []]
@@ -1130,8 +1137,10 @@ def inspect(ctx: CallContext, output: str, is_error: bool = False) -> InspectRes
         flag = flag or "Secret material masked in tool output [dlp.secret-in-output]"
 
     # 4. sealed values: high-value personal/financial data reaches the agent as handles (mudra.seal)
-    # error text is sealed too: a failing tool that echoes an IBAN or card number must not hand it over raw
-    final, issued = seal_output(ctx, final, structured=parsed is not None, external=external)
+    # error text is sealed too: a failing tool that echoes an IBAN or card number must not hand it over raw. It is
+    # labelled untrusted, because errors echo the caller's own arguments: an account the agent took from an injected
+    # page must not come back as a trusted handle (Vault.seal upgrades trust when a value is seen on file)
+    final, issued = seal_output(ctx, final, structured=parsed is not None, external=external or is_error)
     sealed = [s.public() for s in issued]
     return InspectResult(output=final, flag=flag, modifications=mods, findings=findings, sealed=sealed)
 
