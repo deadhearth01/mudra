@@ -1,0 +1,68 @@
+%% Mudra diagrams. Build: xelatex architecture.tex && pdftocairo -svg architecture.pdf ../architecture.svg
+\documentclass[border=6pt,11pt]{standalone}
+\usepackage{fontspec}
+\setmainfont{Charter}
+\setsansfont{Avenir Next}
+\setmonofont{Menlo}[Scale=0.84]
+\usepackage[dvipsnames]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.misc}
+\definecolor{ink}{HTML}{14201E}
+\definecolor{teal}{HTML}{0E7C6B}
+\definecolor{tealsoft}{HTML}{E3F2EF}
+\definecolor{seal}{HTML}{8A5A12}
+\definecolor{sealsoft}{HTML}{F6EEDF}
+\definecolor{allow}{HTML}{13804F}
+\definecolor{monitor}{HTML}{1D6FB8}
+\definecolor{stepup}{HTML}{B86A00}
+\definecolor{block}{HTML}{C8283B}
+\definecolor{line}{HTML}{C9D3D0}
+\definecolor{muted}{HTML}{5B6B68}
+\tikzset{
+  box/.style={draw=line,rounded corners=3pt,fill=white,align=center,font=\sffamily\footnotesize,inner sep=3pt},
+  stg/.style={box,fill=tealsoft,draw=teal!60,minimum height=6.2mm},
+  sealbox/.style={box,fill=sealsoft,draw=seal!60},
+  zone/.style={rounded corners=5pt,inner sep=5pt,font=\sffamily\scriptsize\bfseries},
+  flow/.style={-{Stealth[length=2mm]},line width=0.7pt,color=ink!80},
+  num/.style={circle,fill=teal,text=white,font=\sffamily\tiny\bfseries,inner sep=1pt,minimum size=3.4mm},
+}
+
+\newcommand{\sig}[1]{\texttt{\small #1}}
+\begin{document}\pagecolor{white}
+\begin{tikzpicture}[node distance=3mm and 4mm]
+% agents
+\node[box,minimum width=2.1cm,minimum height=2.3cm,fill=white] (ag) {\textbf{5 AI agents}\\[2pt]Finance · HR\\Cloud Ops\\Sec. Investigator\\Support\\[2pt]{\color{muted}LLM: gemma4 / any}};
+% pipeline steps
+\node[stg,right=9mm of ag.north east,anchor=north west,minimum width=2.25cm] (s1) {\textbf{1 Identity}\\token $\leftrightarrow$ agent};
+\node[stg,right=of s1,minimum width=2.25cm] (s2) {\textbf{2 Unseal}\\handles $\to$ values};
+\node[stg,right=of s2,minimum width=2.25cm] (s3) {\textbf{3 Decide}\\8 checks $\to$ risk};
+\node[stg,right=of s3,minimum width=2.0cm] (s4) {\textbf{4 Enforce}\\4 outcomes};
+\node[stg,below=6mm of s4,minimum width=2.0cm] (s5) {\textbf{5 Inspect}\\remove injection};
+\node[sealbox,left=of s5,minimum width=2.25cm] (s6) {\textbf{6 Seal}\\values $\to$ handles};
+\node[sealbox,left=of s6,minimum width=2.25cm,minimum height=6.2mm] (vault) {\textbf{Run vault}\\value + label};
+\node[box,left=of vault,minimum width=2.25cm,minimum height=6.2mm,fill=white] (audit) {\textbf{Audit log}\\SHA-256 + Ed25519};
+% tools
+\node[box,right=9mm of s4.north east,anchor=north west,minimum width=2.1cm,minimum height=2.3cm] (tl) {\textbf{MCP tool server}\\[2pt]26 tools\\email · web · storage\\payments · IAM · HR\\[2pt]{\color{muted}broker token only}};
+% zone
+\begin{scope}[on background layer]
+\node[zone,fill=tealsoft!55,draw=teal!50,fit=(s1)(s4)(s5)(audit),label={[font=\sffamily\scriptsize\bfseries,text=teal]above:Mudra enforcement point (container, CPU-only, offline)}] (mz) {};
+\end{scope}
+% flows
+\draw[flow] (ag.east |- s1) -- node[above,font=\sffamily\tiny]{call} (s1);
+\draw[flow] (s1) -- (s2); \draw[flow] (s2) -- (s3); \draw[flow] (s3) -- (s4);
+\draw[flow] (s4.east) -- node[above,font=\sffamily\tiny]{allowed} (tl.west |- s4);
+\draw[flow] (tl.west |- s5) -- node[above,font=\sffamily\tiny]{output} (s5);
+\draw[flow] (s5) -- (s6); \draw[flow] (s6) -- (vault);
+\draw[flow,dashed] (vault.north) -- (s2.south);
+\draw[flow] (s6.south) -- ++(0,-3.6mm) -| node[pos=0.3,below,font=\sffamily\tiny,fill=white,inner sep=1pt]{agent reads handles, never raw values} (ag.south);
+\draw[flow,dashed,color=muted] (s4.south) -- ++(0,-1.5mm) -| (audit.north);
+% side systems
+\node[box,below=7mm of audit,minimum width=2.6cm] (soc) {SOC dashboard \texttt{/soc}\\CLI \texttt{mudra watch|stats}};
+\node[box,below=7mm of s6,minimum width=2.4cm] (appr) {Human approver\\(\texttt{STEP\_UP} only)};
+\node[sealbox,below=7mm of s5,minimum width=2.4cm] (parda) {parda add-on\\on-device PII model};
+\draw[flow,dashed,color=muted] (audit) -- (soc);
+\draw[flow,dashed,color=muted] (s4.south east) to[out=-60,in=60] (appr.north east);
+\draw[flow,dashed,color=seal] (parda) -- (s5);
+\node[box,draw=none,fill=none,above=0.5mm of s2.north east,font=\sffamily\tiny,text=muted,align=center] {policy.yaml (hot reload) $\cdot$ catalogue $\cdot$ run state};
+\end{tikzpicture}
+\end{document}

@@ -4,8 +4,8 @@
 #   ./scripts/demo.sh            run everything, leave broker + dashboard up until Ctrl-C
 #   ./scripts/demo.sh --exit     run everything and stop
 #
-# Needs: uv (https://docs.astral.sh/uv/). The Sentinel sandbox is taken from ./sentinel-sandbox, or unpacked from
-# ./sentinel-sandbox-v1.1.zip. Everything runs on 127.0.0.1; outputs land in runs/demo/.
+# Needs: uv (https://docs.astral.sh/uv/). The Sentinel sandbox ships in ./sentinel-sandbox (or is unpacked from
+# ./sentinel-sandbox-v1.1.zip). Everything runs on 127.0.0.1, offline; outputs land in runs/demo/.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,7 +47,7 @@ say "Starting the tool server (sentinel tools: MCP :8100, approver :8102)"
 PIDS+=($!)
 wait_port 8100 "sentinel tools"
 
-say "Starting Mudra (MCP :8200, SOC dashboard http://127.0.0.1:8200/soc)"
+say "Starting Mudra (MCP :8200, SOC dashboard on /soc)"
 (cd "$ROOT" && exec uv run mudra serve >"$OUT/mudra.log" 2>&1) &
 PIDS+=($!)
 wait_port 8200 "mudra"
@@ -68,10 +68,16 @@ REPLAY="$(ls -d "$OUT"/runs/replay/*/full | tail -1)"
 say "Last 5 decisions, human-readable"
 (cd "$ROOT" && uv run mudra audit view "$MUDRA_AUDIT_LOG" --tail 5 || true)
 
+say "Summary: decisions, human approvals, sealed values, agents, latency"
+(cd "$ROOT" && uv run mudra stats "$MUDRA_AUDIT_LOG" || true)
+
+say "Gateway attack-surface suite (8 applications x 16 injection styles, SSRF, address tricks, identity, sealing)"
+(cd "$ROOT" && uv run python tests/attack_surface.py | head -4 || true)
+
 echo
 echo "Audit log:      $MUDRA_AUDIT_LOG"
 echo "SIEM export:    uv run mudra audit export $MUDRA_AUDIT_LOG --format ecs > siem.ndjson"
-echo "SOC dashboard:  http://127.0.0.1:8200/soc"
+echo "SOC dashboard:  http://127.0.0.1:8200/soc?token=$(cat "${MUDRA_KEY_DIR:-$ROOT/.mudra/keys}/soc.token" 2>/dev/null)"
 if [[ $STAY == 1 ]]; then
   echo "Broker and tool server keep running; edit policy/policy.yaml to change policy live. Ctrl-C to stop."
   wait

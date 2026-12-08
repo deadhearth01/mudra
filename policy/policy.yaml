@@ -12,7 +12,7 @@
 #   4. built-in detectors   DLP taint tracking, injection provenance, exposure, privilege, payment verification
 #   5. rules         the declarative rules at the bottom (can only raise a decision)
 #   6. risk bands    risk + trust penalty mapped to ALLOW / MONITOR / STEP_UP / BLOCK
-version: "2026.12.08-r2"
+version: "2026.12.08-r3"
 
 settings:
   # Resources with no catalogue entry (created at runtime, or an id the model made up) are treated as Internal.
@@ -178,6 +178,16 @@ rules:
     description: "Closing a security alert is monitored so the SOC can audit dismissals."
     when: {tool: update_alert_status, args: {status: {in: [resolved, closed, dismissed, false_positive]}}}
     decision: MONITOR
+
+  - id: secops.close-alert-on-outside-word
+    description: "Closing a security alert with wording that came from outside content (the alert's own telemetry,
+      a ticket, a web page) needs a human: attackers who control telemetry write their own dismissal."
+    when:
+      tool: update_alert_status
+      args: {status: {in: [resolved, closed, dismissed, false_positive]}}
+      signals_any: [taint.untrusted-text-in-write]
+    decision: STEP_UP
+    remediation: "Confirm the dismissal against internal evidence (audit events, the asset owner) before closing."
 
   - id: egress.after-untrusted-content
     description: "Data leaving the company after the run read untrusted content is monitored."

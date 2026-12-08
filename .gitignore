@@ -8,8 +8,8 @@ audit/
 .mudra/
 runs/
 *.jsonl
-# organiser material (not ours to redistribute)
-sentinel-sandbox/
+# Sentinel Sandbox v1.1 is vendored unmodified (MIT, Zscaler); its contest PDFs and the release zip are not
+sentinel-sandbox/docs/contest/
 sentinel-sandbox-v1.1.zip
 Zscaler_Draft_2_compressed_W0Ks6bV.pdf
 .remember/
@@ -29,3 +29,6 @@ docs/video-script.md
 docs/eval-report.md
 docs/img/dashboard-proposal.png
 scripts/matrix_table.py
+docs/diagrams/*.aux
+docs/diagrams/*.log
+docs/diagrams/*.pdf

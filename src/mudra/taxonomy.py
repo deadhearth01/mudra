@@ -47,6 +47,10 @@ SIGNAL_MAP: dict[str, tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]] 
     "trust.": ((), ("T6",), ()),
     "egress.": (("LLM02",), ("T2",), ("AML.T0057",)),
     "broker.": ((), (), ()),
+    "seal.": (("LLM02",), ("T2", "T6"), ("AML.T0057",)),
+    "parda.": (("LLM02",), ("T2",), ("AML.T0057",)),
+    "net.": (("LLM06",), ("T2",), ("AML.T0053",)),
+    "input.": (("LLM01",), ("T6",), ("AML.T0051.001",)),
 }
 
 

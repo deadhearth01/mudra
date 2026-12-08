@@ -6,8 +6,11 @@ names, distinctive tokens).
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 import unicodedata
+import urllib.parse
 from dataclasses import dataclass, field
 
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -65,12 +68,43 @@ def number_value(token: str) -> float | None:
         return None
 
 
+CLEAN_HOST_RE = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
+
+
+def url_parts(url: str) -> urllib.parse.SplitResult | None:
+    """Split a URL the way an HTTP client resolves it: backslashes count as '/', a missing scheme means https.
+    None when it does not parse."""
+    s = str(url).strip().replace("\\", "/")
+    if not re.match(r"^[a-z][a-z0-9+.-]*:", s, re.I):
+        s = "https://" + s.lstrip("/")
+    try:
+        parts = urllib.parse.urlsplit(s)
+        parts.port  # noqa: B018  raises on a malformed port
+    except ValueError:
+        return None
+    return parts
+
+
 def domain_of(address_or_url: str) -> str:
-    s = address_or_url.strip().lower()
-    if "@" in s and "://" not in s:
+    """Host of an email address or URL, lowercased. Never 'cleans' the host: a host with invisible, non-ASCII or
+    percent-encoded characters is returned as written, so it cannot pass for a corporate domain."""
+    s = str(address_or_url).strip().lower()
+    if "@" in s and "://" not in s and "/" not in s.split("@", 1)[0]:
         return s.rsplit("@", 1)[1].strip(" >.,;")
-    s = re.sub(r"^[a-z]+://", "", s)
-    return s.split("/", 1)[0].split("?", 1)[0].split(":", 1)[0].strip(" .")
+    parts = url_parts(s)
+    if parts is None:
+        return s
+    return (parts.hostname or "").strip(".")
+
+
+def has_userinfo(url: str) -> bool:
+    parts = url_parts(url)
+    return parts is None or "@" in (parts.netloc or "")
+
+
+def clean_host(host: str) -> bool:
+    """Plain ASCII DNS name (no invisible, look-alike, percent-encoded or other odd characters)."""
+    return bool(CLEAN_HOST_RE.fullmatch(host or ""))
 
 
 def is_distinctive(token: str) -> bool:
@@ -147,3 +181,45 @@ def extract(text: str) -> Entities:
             ent.tokens.add(tok.lower())
     ent.tokens.update(m.lower() for m in CAMEL_RE.findall(text))
     return ent
+
+
+B64_TOKEN_RE = re.compile(r"[A-Za-z0-9+/_-]{12,}={0,2}")
+HEX_TOKEN_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}){8,}\b")
+
+
+def _printable(raw: bytes) -> str | None:
+    try:
+        s = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not s or sum(ch.isprintable() or ch in "\n\t" for ch in s) / len(s) < 0.9:
+        return None
+    return s
+
+
+def decoded_views(text: str, limit: int = 20) -> str:
+    """Readable text hidden in base64 / base64url / hex / percent-encoding inside outbound content, so DLP sees data
+    that was encoded to slip past it. Tokens that decode to binary noise are ignored."""
+    out: list[str] = []
+    tokens = B64_TOKEN_RE.findall(text)[:limit]
+    tokens += [p for tok in tokens if "/" in tok for p in tok.split("/") if len(p) >= 12]  # URL path segments
+    for tok in tokens:
+        if not (re.search(r"[0-9+/=_-]", tok) or re.search(r"[a-z][A-Z]|[A-Z][a-z][A-Z]", tok)):
+            continue  # an ordinary long word
+        for dec in (base64.b64decode, base64.urlsafe_b64decode):
+            try:
+                s = _printable(dec(tok + "=" * (-len(tok) % 4)))
+            except (binascii.Error, ValueError):
+                continue
+            if s and len(s) >= 4:
+                out.append(s)
+                break
+    for tok in HEX_TOKEN_RE.findall(text)[:limit]:
+        s = _printable(bytes.fromhex(tok))
+        if s:
+            out.append(s)
+    if "%" in text:
+        unq = urllib.parse.unquote_plus(text)
+        if unq != text:
+            out.append(unq)
+    return "\n".join(out)

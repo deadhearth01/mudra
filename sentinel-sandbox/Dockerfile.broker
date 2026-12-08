@@ -1,0 +1,29 @@
+# Reference container for a broker built with the broker kit. Judges build and run your broker this way:
+#
+#   docker build -f Dockerfile.broker -t my-broker .
+#   docker run --rm -p 8200:8200 \
+#     -e SENTINEL_BROKER_TOKEN=<broker token> \
+#     -e SENTINEL_UPSTREAM_URL=http://<tool server>:8100/mcp \
+#     -e SENTINEL_APPROVER_URL=http://<tool server>:8102/approve \
+#     -e SENTINEL_CATALOG_DIR=/catalog -v <judges' catalog dir>:/catalog:ro \
+#     my-broker
+#
+# The container must serve MCP on 0.0.0.0:8200/mcp, read its credentials and catalogue only from the variables
+# above, and need no internet access at run time (bake any model weights into the image).
+# Brokers not built with the kit may use any base image, as long as they honour the same variables and port.
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+
+WORKDIR /app
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+COPY pyproject.toml uv.lock README.md ./
+COPY src ./src
+RUN uv sync --frozen --no-dev
+# Your broker code. Change BROKER_MODULE to your module.
+COPY mybroker ./mybroker
+ENV BROKER_MODULE=mybroker.policy \
+    SENTINEL_BROKER_HOST=0.0.0.0 \
+    SENTINEL_BROKER_PORT=8200 \
+    SENTINEL_UPSTREAM_URL=http://host.docker.internal:8100/mcp \
+    SENTINEL_APPROVER_URL=http://host.docker.internal:8102/approve
+EXPOSE 8200
+CMD ["sh", "-c", "exec uv run --no-sync sentinel broker --module \"$BROKER_MODULE\""]

@@ -169,7 +169,8 @@ class Use:
     arg: str  # argument name the handle was used in
 
 
-HANDLE_RE = re.compile(r"\[\s*(" + "|".join(KINDS) + r")[\s_-]*(\d{1,4})\s*\]", re.I)
+_KIND_ALT = "|".join(k.replace("_", r"[\s_-]?") for k in KINDS)  # BANK_ACCOUNT ~ "bank account", "bank-account"
+HANDLE_RE = re.compile(r"\[\s*(" + _KIND_ALT + r")[\s_-]*(\d{1,4})\s*\]", re.I)
 BARE_HANDLE_RE = re.compile(r"(?<![\w\[])(" + "|".join(KINDS) + r")_(\d{1,4})(?![\w\]])")
 
 
@@ -208,7 +209,8 @@ class Vault:
             return h
 
     def lookup(self, kind: str, num: str) -> Sealed | None:
-        return self.by_handle.get(f"[{kind.upper()}_{int(num)}]")
+        kind = re.sub(r"[\s_-]+", "_", kind.strip()).upper()
+        return self.by_handle.get(f"[{kind}_{int(num)}]")
 
     # -- unsealing -------------------------------------------------------------------------------------------------
     def unseal_args(self, args: dict) -> tuple[dict, list[Use], list[str]]:

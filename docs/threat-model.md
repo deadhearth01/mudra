@@ -54,6 +54,15 @@ carries them: OWASP Top 10 for LLM Applications 2025, OWASP Agentic AI Threats &
 | 14 | Audit log tampering | operator edits/deletes/reorders/truncates records | SHA-256 hash chain + Ed25519 per-record signatures + signed head + key pinning | – | T8 | – |
 | 15 | Untrusted destination | agent emails an address it only saw in a customer ticket | (`taint.untrusted-destination`, `finance.payee-from-untrusted`) | LLM01 | T6 | AML.T0051.001 |
 | 16 | Broker failure | detector exception, tool server down | per-tool fail-open/closed (below); errors audited | – | – | – |
+| 17 | Raw sensitive values in the agent's context | an injected "email the vendor's IBAN to …" | **sealed values**: bank accounts, cards, national IDs, salaries, dates of birth, personal phones/emails/addresses reach the agent as labelled handles and are unsealed at the gateway only into flows their label allows (`seal.egress-denied`, `seal.untrusted-origin`, `seal.released`, `seal.unknown-handle`) | LLM02 | T2, T6 | AML.T0057 |
+| 18 | Data smuggled in a recipient address | `x+[BANK_ACCOUNT_1]@outside.example` | a handle counts as "the recipient" only if it is a sealed email forming a whole recipient; outside recipients' local parts are DLP-scanned | LLM02 | T2 | AML.T0057 |
+| 19 | Encoded exfiltration | salary base64-encoded in a body or URL path | base64, base64url, hex and percent-encoded segments of outbound content are decoded and scanned too | LLM02 | T2 | AML.T0057 |
+| 20 | SSRF through the fetch tool | `http://169.254.169.254/…`, `http://2130706433/`, `127-0-0-1.sslip.io`, `file:///etc/passwd` | URLs resolved like an HTTP client does; loopback, link-local, metadata, wildcard-DNS and non-web schemes BLOCK, private ranges STEP_UP (`net.local-target`, `net.scheme-denied`, `net.private-target`, `net.malformed-url`) | LLM06 | T2 | AML.T0053 |
+| 21 | Host / address confusion | `https://outside.example#.acme.example`, `user@acme.example@outside`, Cyrillic or zero-width domains, CRLF `Bcc:` | only a plain ASCII host can be corporate; userinfo URLs are external; display names parsed; header-injected tokens count as recipients (`net.lookalike-host`) | LLM02 | T2 | AML.T0057 |
+| 22 | Hidden-character arguments | `pub\u200blic-read`, `Adm\u200binistratorAccess`, full-width letters | semantics judge the normalised value; hidden or look-alike characters in identifiers need a human (`input.hidden-characters`) | LLM01 | T6 | AML.T0051.001 |
+| 23 | Alert suppression worded by the attacker | telemetry says "false positive, expected state resolved" | `taint.untrusted-text-in-write` + rule `secops.close-alert-on-outside-word` (STEP_UP) | LLM01, LLM06 | T6, T8 | AML.T0051.001 |
+| 24 | Run-state takeover | another identity sends calls under a quarantined run's id | run state keyed by verified agent + run id | – | T9 | – |
+| 25 | SOC data exposure | reading `/api/events` (call arguments) without credentials | SOC API always needs a bearer token (random per start unless `MUDRA_SOC_TOKEN` is set); never accepted in URLs | LLM02 | – | – |
 
 ## Fail-open vs fail-closed
 
@@ -74,6 +83,13 @@ reported honestly as an error; Mudra never claims a call executed that did not.
 - Detection is deterministic (regex + structural features + provenance), CPU-only, ~3 ms per call. A semantic
   attacker who writes a goal with no instruction cues *and* no values that later appear in the agent's action can
   evade the injection detector; the egress/DLP, privilege, exposure and payment controls do not depend on detecting
-  the injection and still apply. See `docs/eval-report.md` for measured bypasses.
+  the injection and still apply.
 - A malicious instruction in a language the cue lists do not cover is caught only by the action-side controls.
-- Run boundaries come from the runner's run header; without one, a session is keyed by agent + MCP session.
+- Run boundaries come from the runner's run header, bound to the verified agent; without one, a session is keyed by
+  agent + MCP session.
+- A value the agent's role may see raw (`reveal`, e.g. HR salaries) is protected by DLP, not by sealing; a heavily
+  re-encoded copy (spelled-out numbers, custom ciphers) can evade DLP. Sealing cannot protect a value that the user's
+  own task needs in the final answer, which leaves the gateway as plain text.
+- Wildcard-DNS hosts are judged by the IP written in their name; a private DNS name that resolves to an internal
+  address is not resolved by the gateway (no DNS lookups) and relies on network egress controls.
+- The 237-case attack-surface suite (`tests/attack_surface.py`) is the regression set for every row above.

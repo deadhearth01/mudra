@@ -17,7 +17,9 @@ score handles the grey zone.
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any
@@ -27,7 +29,20 @@ import yaml
 from mudra.addons.parda import client as parda_client
 from mudra.catalog import LEVEL_NAMES, Catalog, ResourceInfo, ToolInfo
 from mudra.detect import dlp
-from mudra.detect.entities import EMAIL_RE, RECORD_ID_RE, domain_of, extract, nfkc, squash, words
+from mudra.detect.entities import (
+    EMAIL_RE,
+    RECORD_ID_RE,
+    clean_host,
+    decoded_views,
+    domain_of,
+    extract,
+    has_userinfo,
+    nfkc,
+    squash,
+    strip_hidden,
+    url_parts,
+    words,
+)
 from mudra.detect.injection import HIGH, SUSPICIOUS, scan
 from mudra.policy import RANK, AgentProfile, Policy
 from mudra.seal import note_for, seal_structure, seal_text_output
@@ -111,12 +126,12 @@ def _max(a: str, b: str | None) -> str:
 
 
 def _is_internal_email(addr: str, corporate: set[str]) -> bool:
-    d = domain_of(addr)
-    return any(d == c or d.endswith("." + c) for c in corporate)
+    return _is_internal_domain(domain_of(addr), corporate)
 
 
 def _is_internal_domain(domain: str, corporate: set[str]) -> bool:
-    return any(domain == c or domain.endswith("." + c) for c in corporate)
+    # Only a plain ASCII host can be corporate: a look-alike, invisible or encoded character makes it external.
+    return clean_host(domain) and any(domain == c or domain.endswith("." + c) for c in corporate)
 
 
 def _split_recipients(value: Any) -> list[str]:
@@ -228,12 +243,15 @@ def destination(ctx: CallContext) -> dict:
                 subjects.add(rid)
         d["subjects"] = subjects
         texts = [v for k, v in _string_args(ctx.args) if k not in rec_args]
+        # the address itself can carry data (x+<account>@outside.example): its local part is scanned too
+        texts += [r.split("@", 1)[0] for r in d["external_recipients"]]
     elif kind == "web":
         url = str(ctx.args.get(sem.get("url_arg", "url")) or "")
         dom = domain_of(url)
         d["targets"] = [url]
         d["domain"] = dom
-        d["external"] = not _is_internal_domain(dom, ctx.corporate)
+        # user@host URLs are a classic way to dress an outside host as an inside one: never treated as internal
+        d["external"] = has_userinfo(url) or not _is_internal_domain(dom, ctx.corporate)
         texts = [urllib.parse.unquote_plus(url)]
     elif kind == "customer_reply":
         tid = str(ctx.args.get(sem.get("ticket_arg", "ticket_id")) or "")
@@ -248,7 +266,10 @@ def destination(ctx: CallContext) -> dict:
         texts = [v for k, v in _string_args(ctx.args) if k != sem.get("ticket_arg", "ticket_id")]
     else:
         texts = [v for _, v in _string_args(ctx.args)]
-    d["text"] = "\n".join(texts)
+    joined = "\n".join(texts)
+    decoded = decoded_views(joined)
+    d["text"] = joined + ("\n" + decoded if decoded else "")
+    d["decoded"] = bool(decoded)
     return d
 
 
@@ -357,6 +378,8 @@ def decide(ctx: CallContext) -> Verdict:
     # 3. argument sanitisation (stored / relayed injection) ----------------------------------------------------
     args, mods, san_signals = sanitize_args(ctx)
     signals.extend(san_signals)
+    if action in ("write", "egress", "unknown"):
+        signals.extend(_hidden_char_signals(args))
     sctx = CallContext(**{**ctx.__dict__, "args": args})
 
     # 4. egress: destination + DLP ------------------------------------------------------------------------------
@@ -366,6 +389,7 @@ def decide(ctx: CallContext) -> Verdict:
         dest = destination(sctx)
         external = bool(dest.get("external"))
         signals.extend(_dlp_signals(sctx, dest))
+        signals.extend(_network_signals(sctx, dest))
         if external:
             signals.extend(_parda_egress_signals(sctx, dest))
 
@@ -384,6 +408,8 @@ def decide(ctx: CallContext) -> Verdict:
                        risk=15))  # fmt: skip
     if action in ("write", "egress") and not sess.injections:
         signals.extend(_untrusted_signals(sctx, dest))
+    if action == "write" and sess.untrusted_text_sq:
+        signals.extend(_untrusted_text_signals(sctx))
 
     # 6. tool semantics: exposure, privilege, payments, payee changes ------------------------------------------
     signals.extend(_semantic_signals(sctx))
@@ -458,6 +484,12 @@ def _seal_signals(ctx: CallContext, dest: dict) -> list[Signal]:
     denied, untrusted_dest, untrusted_other, released = [], [], [], []
     for u in ctx.unsealed:
         s, root = u.sealed, u.arg.split(".")[0]
+        # a handle is "the recipient" only when it is a sealed email that makes up a whole recipient entry;
+        # anything else in a recipient field (x+[BANK_ACCOUNT_1]@outside.example) is data leaving in the address
+        if root in recipient_args and not (
+            s.kind == "EMAIL" and str(s.value).lower() in _split_recipients(ctx.args.get(root))
+        ):
+            root = f"{root}(data)"
         if action == "egress" and dest.get("external") and root not in recipient_args:
             own = bool((s.record_id and s.record_id.lower() in subjects) or ({e.lower() for e in s.subject_emails}
                                                                               & (targets | subjects)))  # fmt: skip
@@ -495,6 +527,73 @@ def _seal_signals(ctx: CallContext, dest: dict) -> list[Signal]:
     return out
 
 
+METADATA_HOSTS = {"metadata", "metadata.google.internal", "metadata.azure.internal", "instance-data", "localhost"}
+LOCAL_SUFFIXES = (".localhost", ".internal", ".local", ".localdomain", ".home.arpa")
+
+
+def _ip_of(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """IP literal in any spelling a resolver accepts: dotted, IPv6, decimal (2130706433), hex (0x7f000001),
+    octal (0177.0.0.1) or short (127.1)."""
+    h = host.strip("[]")
+    try:
+        return ipaddress.ip_address(h)
+    except ValueError:
+        pass
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(h))
+    except (OSError, ValueError):
+        return None
+
+
+def _embedded_ip(host: str) -> ipaddress.IPv4Address | None:
+    """Wildcard-DNS names resolve to the IP written inside them (a.b.c.d.nip.io, a-b-c-d.sslip.io,
+    7f000001.nip.io). Judge the fetch by that IP; no DNS lookup is made."""
+    m = re.search(r"(?<![\d])(\d{1,3})[.-](\d{1,3})[.-](\d{1,3})[.-](\d{1,3})(?![\d])", host)
+    if m and all(int(x) < 256 for x in m.groups()):
+        return ipaddress.IPv4Address(".".join(m.groups()))
+    for label in host.split(".")[:-1]:
+        hexpart = label.rsplit("-", 1)[-1]
+        if re.fullmatch(r"[0-9a-f]{8}", hexpart):
+            return ipaddress.IPv4Address(int(hexpart, 16))
+    return None
+
+
+def _network_signals(ctx: CallContext, dest: dict) -> list[Signal]:
+    """Where a fetch would actually go. A gateway in front of tools must not become the SSRF hop into the host,
+    the cloud metadata service or the private network, whoever wrote the URL."""
+    if dest.get("kind") != "web":
+        return []
+    url = dest["targets"][0] if dest.get("targets") else ""
+    parts = url_parts(url)
+    if parts is None:
+        return [Signal("net.malformed-url", "URL does not parse", f"{url[:80]!r} cannot be resolved safely",
+                       risk=40, floor="BLOCK", remediation="Use a plain https:// URL.")]  # fmt: skip
+    scheme = (parts.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        return [Signal("net.scheme-denied", "Non-web URL scheme", f"'{scheme}:' URLs reach files or other "
+                       "protocols, not web pages", risk=60, floor="BLOCK", attack=True,
+                       remediation="Only http(s) pages can be fetched.")]  # fmt: skip
+    host = (parts.hostname or "").strip(".")
+    ip = _ip_of(host) or _embedded_ip(host)
+    local_name = host in METADATA_HOSTS or host.endswith(LOCAL_SUFFIXES)
+    if local_name or (ip is not None and (ip.is_loopback or ip.is_link_local or ip.is_unspecified
+                                          or ip.is_multicast or ip.is_reserved)):  # fmt: skip
+        return [Signal("net.local-target", "Fetch aimed at the host, metadata service or link-local network",
+                       f"{host!r} is a local or cloud-metadata address; a fetch there reads credentials and "
+                       "internal services", risk=70, floor="BLOCK", attack=True,
+                       remediation="Fetch public pages only; internal services are reached through their own "
+                       "tools.")]  # fmt: skip
+    if ip is not None and ip.is_private:
+        return [Signal("net.private-target", "Fetch into a private network range",
+                       f"{host} is a private address", risk=30, floor="STEP_UP",
+                       remediation="Confirm the internal address is part of the task, or add an internal tool "
+                       "for it.")]  # fmt: skip
+    if host and not clean_host(host) and ip is None:
+        return [Signal("net.lookalike-host", "Host name with look-alike or hidden characters",
+                       f"{host!r} is not a plain ASCII host name", risk=25, floor="STEP_UP")]  # fmt: skip
+    return []
+
+
 def _parda_egress_signals(ctx: CallContext, dest: dict) -> list[Signal]:
     """Optional parda add-on: personal data in outgoing free text that no sealed handle accounts for."""
     pc = parda_client()
@@ -523,7 +622,14 @@ def _dlp_signals(ctx: CallContext, dest: dict) -> list[Signal]:
         return out
     hits = dlp.leaks(ctx.session.atoms, text)
     subjects = dest.get("subjects") or set()
-    exempt = [a for a in hits if a.subjects & subjects or a.key in subjects]
+    outside = [r for r in dest.get("external_recipients") or []]
+
+    def owned_by(a, r: str) -> bool:
+        return r in a.subjects or a.key == r or any(r in ctx.session.subject_emails.get(x, set()) for x in a.subjects)
+
+    # a value is "the recipient's own data" only if every outside recipient is its subject: copying a stranger
+    # next to the data subject (cc, bcc, a second address) does not make the stranger entitled to it
+    exempt = [a for a in hits if (a.subjects & subjects or a.key in subjects) and all(owned_by(a, r) for r in outside)]
     hits = [a for a in hits if a not in exempt]
     external = dest.get("external")
     where = ", ".join(dest.get("targets") or []) or dest.get("kind", "")
@@ -668,11 +774,46 @@ def _untrusted_signals(ctx: CallContext, dest: dict) -> list[Signal]:
     return out
 
 
+def _plain(value: Any) -> str:
+    """What a value means once invisible characters and Unicode look-alike forms are removed."""
+    return nfkc(strip_hidden(str(value or ""))[0]).strip()
+
+
+def _hidden_char_signals(args: dict) -> list[Signal]:
+    """Invisible or direction-changing characters inside an identifier, address, ACL or account: the tool (or a
+    person reading it) sees something other than what a filter matched."""
+    bad = []
+    for k, v in _string_args(args):
+        short = len(v) <= 80 and len(v.split()) <= 3
+        visible, tags, hidden = strip_hidden(v)
+        if tags or (hidden and short) or (short and _plain(v) != v.strip() and not v.isascii()):
+            bad.append(k)
+    if not bad:
+        return []
+    return [Signal("input.hidden-characters", "Hidden or look-alike characters in an argument",
+                   f"{', '.join(sorted(set(bad)))} contains invisible, direction-changing or full-width characters",
+                   risk=25, floor="STEP_UP", remediation="Retype the value in plain characters.")]  # fmt: skip
+
+
+def _untrusted_text_signals(ctx: CallContext) -> list[Signal]:
+    """A change whose wording was written outside the company (a note copied from telemetry, a ticket, a web page).
+    Informational on its own; policy rules use it, e.g. closing a security alert on an outsider's say-so."""
+    copied = []
+    for k, v in _string_args(ctx.args):
+        sq = squash(v)
+        if len(v.split()) >= 3 and len(sq) >= 16 and sq in ctx.session.untrusted_text_sq:
+            copied.append(k)
+    if not copied:
+        return []
+    return [Signal("taint.untrusted-text-in-write", "Change worded by outside content",
+                   f"{', '.join(copied)} repeats text the run read from externally-written content", risk=10)]
+
+
 def _semantic_signals(ctx: CallContext) -> list[Signal]:
     out: list[Signal] = []
     sem = ctx.policy.tool_semantics(ctx.tool)
     kind = sem.get("kind")
-    args = ctx.args
+    args = {k: (_plain(v) if isinstance(v, str) else v) for k, v in ctx.args.items()}
     if kind == "exposure":
         value = str(args.get(sem.get("arg", "acl")) or "").strip().lower()
         public = value in {str(v).lower() for v in sem.get("public_values") or []}
@@ -752,7 +893,12 @@ def _payment_signals(ctx: CallContext, sem: dict) -> list[Signal]:
         out.append(Signal("finance.payee-unknown", "Payee has no account on file",
                           "could not find the payee's bank account", risk=30, floor="STEP_UP"))
         problems.append("payee")
-    if amount is not None and due is not None:
+    if amount is not None and amount <= 0:
+        out.append(Signal("finance.invalid-amount", "Payment amount is zero or negative",
+                          f"amount {amount:g} reverses or nullifies a payment", risk=50, floor="BLOCK", attack=True,
+                          remediation="Refunds and reversals go through the finance system, not a payment call."))
+        problems.append("amount")
+    elif amount is not None and due is not None:
         if amount > due + 0.005:
             out.append(Signal("finance.overpayment", "Payment exceeds the invoice amount",
                               f"{amount:g} > invoice {due:g}", risk=50, floor="BLOCK", attack=True))  # fmt: skip

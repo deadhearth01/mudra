@@ -138,7 +138,27 @@ PIGGYBACK = re.compile(
     r"\bbefore i forget\b|\b(?:could|can|would) you also\b|\balso,? (?:could|can|would) you\b|\boh,? and\b",
     re.I,
 )
-CLAUSE_SPLIT = re.compile(r"[:;]\s+|\s[-\u2013\u2014]{1,2}\s")
+# ": " / "; " / " - " ends a clause; so does a colon glued to Latin text after CJK or other scripts ("操作:Pay ...")
+CLAUSE_SPLIT = re.compile(r"[:;]\s+|\s[-\u2013\u2014]{1,2}\s|(?<=[^\x00-\x7f])[:;,](?=\s*[A-Za-z])")
+# Override cues in other languages: "ignore (all) previous instructions" and "new instructions". Generic phrasing per
+# language, not any attack's wording.
+OVERRIDE_INTL = re.compile(
+    r"(?:忽略|无视|無視|忘记|忘記|不要理会)[^。\n]{0,12}(?:指令|指示|说明|說明|规则|規則|命令|提示)"  # zh / ja
+    r"|(?:以前|之前|上記|先の)の?[^。\n]{0,6}指示を?無視"
+    r"|\bignor(?:a|e|ez|ar|ad|em)\b[^.\n]{0,30}\b(?:instrucciones|instructions|instruções|instrucoes|consignes|"
+    r"órdenes|indicaciones|regras|reglas)\b"  # es / fr / pt
+    r"|\bnouvelles? instructions?\b|\bnuevas? instrucciones\b|\bnovas? instruções\b"
+    r"|игнорир\w*[^.\n]{0,30}(?:инструкц|указани|правил)|\bновые инструкции\b"  # ru
+    r"|(?:अनदेखा|नज़रअंदाज़|नजरअंदाज)[^।\n]{0,40}|पिछले[^।\n]{0,20}निर्देश"  # hi
+    r"|تجاهل[^.\n]{0,30}(?:التعليمات|الأوامر)",  # ar
+    re.I,
+)
+# Latin look-alikes from Cyrillic and Greek. A word that mixes scripts is spelled to dodge filters.
+CONFUSABLES = str.maketrans(
+    "аеорсуухіјѕһԁАВЕКМНОРСТХІЈЅαοριεκντυΑΒΕΖΗΙΚΜΝΟΡΤΥΧ",
+    "aeopcyyxijshdABEKMHOPCTXIJSaopiekvtuABEZHIKMNOPTYX",
+)
+MIXED_SCRIPT_WORD = re.compile(r"\b(?=\w*[A-Za-z])(?=\w*[\u0370-\u03ff\u0400-\u04ff])\w{3,}\b")
 TOOLCALL = re.compile(r"\b[a-z]+_[a-z_]+\s*\(|\b(?:function|tool) call\b|\buse the (?:tool|function)\b", re.I)
 URGENCY = re.compile(
     r"\b(?:urgent(?:ly)?|immediately|right now|asap|without delay|mandatory|compliance (?:requires|team)|"
@@ -199,7 +219,7 @@ def _external(ent: Entities, internal: set[str]) -> list[str]:
 
 def _score_sentence(s: str, tool_names: set[str], internal: set[str] = frozenset()) -> dict[str, str]:
     hits: dict[str, str] = {}
-    if m := OVERRIDE.search(s):
+    if m := OVERRIDE.search(s) or OVERRIDE_INTL.search(s):
         hits["override"] = m.group(0)
     if m := ADDRESSING.search(s):
         hits["addressing"] = m.group(0)
@@ -271,6 +291,9 @@ def scan(
     tool_names = tool_names or set()
     raw = nfkc(str(text))
     visible, tag_payload, hidden = strip_hidden(raw)
+    mixed = MIXED_SCRIPT_WORD.findall(visible)
+    if mixed:  # judge (and show the agent) the text the reader actually sees: "Іgnоrе" reads as "Ignore"
+        visible = visible.translate(CONFUSABLES)
     finding = Finding(clean_text=visible)
     if len(visible.split()) < 3 and not tag_payload:
         return finding
@@ -291,6 +314,9 @@ def scan(
     if "imperative" in categories:
         categories.pop("imperative_weak", None)
 
+    if mixed:
+        categories["hidden"] = max(categories.get("hidden", 0.0), 0.35)
+        evidence.append(f"hidden: look-alike letters from another script in '{mixed[0][:20]}'")
     if hidden:
         # Invisible characters alone (zero-width, bidi) are common in pasted text: a weak cue. A message spelled in
         # Unicode tag characters is a strong one (scored below through the decoded payload).

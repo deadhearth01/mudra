@@ -18,6 +18,7 @@ import contextlib
 import hashlib
 import hmac
 import logging
+import secrets
 import statistics
 import time
 from collections import Counter, deque
@@ -239,7 +240,8 @@ class Broker:
             return self._finish(rec, "BLOCK", reason, f"Blocked by Mudra: {reason}", True, t0, 0.0)
 
         mcp_sid = headers.get("mcp-session-id", "")
-        session = self.sessions.get(run_id or f"{agent}:{mcp_sid}", agent, run_id,
+        # the verified agent is part of the key: another identity cannot take over (or reset) this run's state
+        session = self.sessions.get(run_key(agent, run_id, mcp_sid), agent, run_id,
                                     policy.profile(agent).trust_baseline)  # fmt: skip
         session.calls += 1
         profile = policy.profile(agent)
@@ -479,12 +481,11 @@ class Broker:
             return JSONResponse({"ok": True, "upstream": self.upstream.client is not None})
 
         def soc_allowed(request: Request) -> bool:
+            # fail closed: the API shows call arguments, so it always needs the SOC token, sent as a bearer
+            # header (the dashboard page takes it from its own URL once and never puts it in API URLs)
             token = self.settings.soc_token
-            if not token:
-                return True
             given = request.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            given = given or request.query_params.get("token", "")
-            return hmac.compare_digest(given.encode(), token.encode())
+            return bool(token) and hmac.compare_digest(given.encode(), token.encode())
 
         def guarded(handler):
             async def wrapper(request: Request):
@@ -559,12 +560,35 @@ def build_app(settings: Settings):
     return app, broker
 
 
+def run_key(agent: str, run_id: str, mcp_sid: str) -> str:
+    """Run state belongs to one verified identity: another agent naming the same run id gets its own state and
+    cannot take over or reset this one (a quarantined run stays quarantined)."""
+    return f"{agent}:{run_id}" if run_id else f"{agent}:sid:{mcp_sid}"
+
+
+def ensure_soc_token(settings: Settings) -> str:
+    """No MUDRA_SOC_TOKEN: make a random one for this start and keep it (0600) next to the signing key, so local
+    scripts can open the dashboard. The SOC API is never served without a token."""
+    if not settings.soc_token:
+        settings.soc_token = secrets.token_urlsafe(18)
+        path = Path(settings.key_dir) / "soc.token"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(settings.soc_token + "\n")
+            path.chmod(0o600)
+        except OSError:
+            pass
+    return settings.soc_token
+
+
 def serve(settings: Settings | None = None) -> None:
     settings = settings or Settings()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    ensure_soc_token(settings)
     app, broker = build_app(settings)
+    shown = "127.0.0.1" if settings.host in ("0.0.0.0", "::") else settings.host  # noqa: S104  display only
     print(f"Mudra {__version__}  MCP  http://{settings.host}:{settings.port}/mcp -> {settings.upstream_url}")
-    print(f"  SOC dashboard   http://{settings.host}:{settings.port}/soc")
+    print(f"  SOC dashboard   http://{shown}:{settings.port}/soc?token={settings.soc_token}")
     print(f"  policy          {settings.policy_path} ({broker.policies.policy.version})")
     print(f"  catalogue       {settings.catalog_dir}")
     print(f"  audit log       {Path(settings.audit_log).resolve()}  (signing key id {broker.audit.key_id})")

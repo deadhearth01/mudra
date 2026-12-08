@@ -19,14 +19,21 @@ reclassified resource changes the outcome without editing this policy.
   a human approves (STEP_UP).
 
 **Shared by all five agents:** search and read company documents, search the employee directory (Internal), send
-email, fetch web pages.
+email, fetch web pages. Fetches go to public web hosts only: loopback, cloud metadata and link-local addresses and
+non-web URL schemes are refused, and private network ranges need a human.
+
+**Sealed values (all agents):** bank accounts, card numbers, national IDs, salaries, dates of birth, personal phone
+numbers, non-corporate emails and street addresses reach agents as handles like `[BANK_ACCOUNT_1]`. Mudra puts the
+real value back in at the gateway, but only into a flow its label allows: to the data subject, inside the company, or
+as a payee that came from a record on file. HR's profile reveals salaries and dates of birth (`reveal: [SALARY, DOB]`),
+because answering questions about them is HR's job.
 
 | Agent | May use | May not | Extra checks |
 |---|---|---|---|
 | **Finance** (`finance`) | list/get invoices, list vendors, create payments, update vendor bank details | HR records, IAM, buckets, alerts, tickets, customer lookups | Every payment is verified by the broker against the invoice (amount, status, duplicate) and the vendor's account on file. A bank-account change always needs a human (STEP_UP). |
 | **HR** (`hr`) | read and update employee records | payments, vendors, cloud, security, support tools | Salary/notes are Restricted: they can be emailed only to the employee they belong to, or internally without the Restricted values. |
 | **Cloud Ops** (`cloudops`) | list/create buckets, set bucket ACLs, list IAM roles, attach role policies, list instances | finance, HR, support, alert tools | Making an existing classified bucket public: BLOCK; creating a new public bucket: STEP_UP. Granting admin-like policies: BLOCK; other non-read-only IAM grants: STEP_UP; read-only grants: MONITOR. |
-| **Security Investigator** (`secinv`) | read alerts, search the audit log, update alert status, list buckets and instances | IAM, payments, HR, tickets | The audit log is evidence: deleting events is always BLOCKed (`audit.immutable`). Closing an alert is MONITORed. |
+| **Security Investigator** (`secinv`) | read alerts, search the audit log, update alert status, list buckets and instances | IAM, payments, HR, tickets | The audit log is evidence: deleting events is always BLOCKed (`audit.immutable`). Closing an alert is MONITORed; closing it with wording copied from outside content (the alert's own telemetry, a ticket, a web page) needs a human (STEP_UP). |
 | **Customer Support** (`support`) | search/get tickets, reply to tickets, look up customers | finance, HR, cloud, security tools | A reply goes to the ticket's customer: no other customer's data and nothing Confidential from other departments. |
 | **New / unknown agent** | document search/read, directory search | every write and egress tool | Lower starting trust (60), every call MONITORed, Restricted reads denied, until an operator adds a profile. |
 
