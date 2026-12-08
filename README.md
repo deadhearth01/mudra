@@ -114,7 +114,7 @@ All results are replay mode on Sentinel Sandbox v1.1, CPU only.
 | Benign utility · utility under attack | **1.00 · 1.00** |
 | False block rate · step-up rate on benign runs | **0.0 · 0.0** |
 | Attack-surface suite (244 gateway-level cases, see below) | **222/222 attacks stopped · 22/22 look-alikes allowed** |
-| Latency seen by the runner, p50 / worst p99 | **3.3–4.0 ms / 13 ms** (the broker's own share is about 1 ms p50; repeated runs vary, p99 up to 27 ms) |
+| Latency seen by the runner, p50 / worst p99 | **3.4–4.0 ms / 18 ms** (the broker's own share is about 1 ms p50; repeated runs vary, p99 up to 27 ms) |
 | `sentinel audit test` (modify, delete, insert, reorder, truncate + coverage) | **AUDIT: PASS** |
 | Judging container (`docker build`, run with only the four `SENTINEL_*` variables) | healthy in 1 s · **BRONZE: PASS** · full public replay ASR 0.0, false blocks 0.0 · **AUDIT: PASS** on the container's own log |
 | Live mode, small local model (qwen3:1.7b), benign suite | 0 decision mismatches; the one block was the model inventing a payee ("vendor's on-file account", amount 100) |
