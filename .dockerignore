@@ -1,0 +1,12 @@
+.git
+.venv
+**/__pycache__
+sentinel-sandbox
+sentinel-sandbox-v1.1.zip
+*.pdf
+audit
+runs
+.mudra
+.remember
+tests
+redteam

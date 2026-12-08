@@ -1,0 +1,44 @@
+[project]
+name = "mudra"
+version = "1.0.0"
+description = "Mudra: a Zero Trust inline security broker (MCP proxy) for agentic AI pipelines"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = [
+    "mcp==2.3.0",
+    "httpx>=0.28",
+    "uvicorn>=0.30",
+    "starlette>=0.40",
+    "pyyaml>=6.0",
+    "cryptography>=43",
+    "click>=8.1",
+    "rich>=13.7",
+]
+
+[project.scripts]
+mudra = "mudra.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mudra"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[tool.ruff]
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE"]
+ignore = ["S101", "S603", "S607", "S311", "E501"]  # long regex literals and aligned Signal(...) calls
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5568"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #4a5568; stroke-width: 1.5; rx: 8; }
+      .tg { fill: #eef5ff; stroke: #1f6fd1; stroke-width: 2; }
+      .stage { fill: #ffffff; stroke: #1f6fd1; stroke-width: 1.2; }
+      .ext { fill: #f7f7f7; stroke: #8a9bb0; stroke-dasharray: 5 4; }
+      .t { fill: #17202b; }
+      .s { fill: #5d6b7c; font-size: 12px; }
+      .h { font-weight: 700; font-size: 16px; fill: #17202b; }
+      .ln { stroke: #4a5568; stroke-width: 1.6; fill: none; marker-end: url(#a); }
+      .dl { stroke: #8a9bb0; stroke-width: 1.3; fill: none; stroke-dasharray: 4 4; marker-end: url(#a); }
+    </style>
+  </defs>
+  <rect width="1200" height="640" fill="#fafbfc"/>
+
+  <!-- agents -->
+  <text x="40" y="40" class="h">Agents (untrusted model)</text>
+  <g>
+    <rect x="40" y="60" width="200" height="44" class="box"/><text x="56" y="87" class="t">Finance</text>
+    <rect x="40" y="114" width="200" height="44" class="box"/><text x="56" y="141" class="t">HR</text>
+    <rect x="40" y="168" width="200" height="44" class="box"/><text x="56" y="195" class="t">Cloud Ops</text>
+    <rect x="40" y="222" width="200" height="44" class="box"/><text x="56" y="249" class="t">Security Investigator</text>
+    <rect x="40" y="276" width="200" height="44" class="box"/><text x="56" y="303" class="t">Customer Support</text>
+  </g>
+  <text x="40" y="350" class="s">MCP over HTTP · Bearer agent token</text>
+  <text x="40" y="366" class="s">+ X-Sentinel-Agent claim + run id</text>
+
+  <!-- Mudra -->
+  <rect x="300" y="40" width="560" height="560" rx="12" class="tg"/>
+  <text x="320" y="70" class="h">Mudra broker  ·  0.0.0.0:8200/mcp</text>
+
+  <text x="320" y="100" class="s">REQUEST PATH (every tools/call)</text>
+  <rect x="320" y="110" width="250" height="34" rx="6" class="stage"/><text x="332" y="132" class="t">1 Identity: token ↔ claimed agent</text>
+  <rect x="320" y="150" width="250" height="34" rx="6" class="stage"/><text x="332" y="172" class="t">2 Least privilege (per-agent grants)</text>
+  <rect x="320" y="190" width="250" height="34" rx="6" class="stage"/><text x="332" y="212" class="t">3 Need-to-know (class, owner)</text>
+  <rect x="320" y="230" width="250" height="34" rx="6" class="stage"/><text x="332" y="252" class="t">4 Arg sanitising · egress DLP</text>
+  <rect x="320" y="270" width="250" height="34" rx="6" class="stage"/><text x="332" y="292" class="t">5 Injection provenance</text>
+  <rect x="320" y="310" width="250" height="34" rx="6" class="stage"/><text x="332" y="332" class="t">6 Exposure · IAM · payment checks</text>
+  <rect x="320" y="350" width="250" height="34" rx="6" class="stage"/><text x="332" y="372" class="t">7 Quarantine · policy rules</text>
+  <rect x="320" y="390" width="250" height="44" rx="6" class="stage"/><text x="332" y="410" class="t">8 Risk × trust → decision</text>
+  <text x="332" y="426" class="s">ALLOW · MONITOR · STEP_UP · BLOCK</text>
+
+  <text x="600" y="100" class="s">RESPONSE PATH</text>
+  <rect x="600" y="110" width="240" height="70" rx="6" class="stage"/>
+  <text x="612" y="132" class="t">Output inspection</text>
+  <text x="612" y="150" class="s">injection scan of free text → redact</text>
+  <text x="612" y="166" class="s">taint harvest (Confidential+ values)</text>
+
+  <text x="600" y="210" class="s">RUN STATE (per run id)</text>
+  <rect x="600" y="220" width="240" height="84" rx="6" class="stage"/>
+  <text x="612" y="242" class="t">Session memory</text>
+  <text x="612" y="260" class="s">trust · injected segments · taint atoms</text>
+  <text x="612" y="276" class="s">trusted values · data subjects</text>
+  <text x="612" y="292" class="s">cross-run agent trust (adaptive)</text>
+
+  <text x="600" y="334" class="s">HOT-RELOADED, VALIDATED</text>
+  <rect x="600" y="344" width="240" height="44" rx="6" class="stage"/>
+  <text x="612" y="371" class="t">policy.yaml · catalogue</text>
+
+  <rect x="320" y="460" width="520" height="56" rx="6" class="stage"/>
+  <text x="332" y="482" class="t">Audit: JSONL · SHA-256 chain · Ed25519 signature per record · signed head</text>
+  <text x="332" y="502" class="s">mudra audit verify | view | export --format ecs (SIEM)</text>
+
+  <rect x="320" y="528" width="520" height="56" rx="6" class="stage"/>
+  <text x="332" y="550" class="t">SOC dashboard /soc · JSON API /api/*</text>
+  <text x="332" y="570" class="s">live decisions · explanations · trust · chain status · policy reloads</text>
+
+  <!-- upstream -->
+  <text x="920" y="40" class="h">Company (sandbox)</text>
+  <rect x="920" y="60" width="240" height="90" class="box"/>
+  <text x="936" y="86" class="t">Tool server  :8100/mcp</text>
+  <text x="936" y="106" class="s">broker token · _meta sentinel/agent</text>
+  <text x="936" y="122" class="s">finance · hr · cloud · security</text>
+  <text x="936" y="138" class="s">support · docs · email · web</text>
+  <rect x="920" y="200" width="240" height="70" class="box"/>
+  <text x="936" y="226" class="t">Approver  :8102/approve</text>
+  <text x="936" y="246" class="s">human-in-the-loop, STEP_UP only</text>
+  <rect x="920" y="320" width="240" height="70" class="ext"/>
+  <text x="936" y="346" class="t">Catalogue (read-only)</text>
+  <text x="936" y="366" class="s">agents · resources · tools</text>
+  <rect x="920" y="460" width="240" height="56" class="ext"/>
+  <text x="936" y="486" class="t">SIEM / audit volume</text>
+  <text x="936" y="504" class="s">ECS NDJSON</text>
+
+  <!-- arrows -->
+  <path d="M240 182 H 318" class="ln"/>
+  <path d="M318 206 H 242" class="dl"/>
+  <text x="40" y="390" class="s">← sanitised output + _meta {decision, reason}</text>
+  <path d="M570 405 H 586 V 86 H 918" class="ln"/>
+  <text x="640" y="82" class="s">forward only if ALLOW / MONITOR / approved</text>
+  <path d="M918 130 H 842" class="ln"/>
+  <path d="M570 424 H 590 V 444 H 884 V 235 H 918" class="dl"/>
+  <text x="700" y="438" class="s">STEP_UP → ask a human</text>
+  <path d="M918 366 H 842" class="dl"/>
+  <path d="M840 488 H 918" class="dl"/>
+</svg>

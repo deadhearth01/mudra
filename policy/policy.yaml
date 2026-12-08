@@ -1,0 +1,200 @@
+# Mudra policy for Acme Global.
+#
+# Human-readable, hot-reloaded: save this file and the running broker applies it on the next tool call (the
+# reload, or a rejected broken edit, is written to the audit trail). Nothing here hard-codes sandbox data:
+# agents, tools and resources are the catalogue's names; classifications and ownership come from
+# $SENTINEL_CATALOG_DIR at runtime.
+#
+# Decision order (see docs/decision-model.md):
+#   1. identity      token must match the claimed agent (BLOCK otherwise)
+#   2. least privilege   tool must be granted to the agent below (BLOCK otherwise)
+#   3. need-to-know  Restricted data only for its owning agent; writes only inside the agent's domain
+#   4. built-in detectors   DLP taint tracking, injection provenance, exposure, privilege, payment verification
+#   5. rules         the declarative rules at the bottom (can only raise a decision)
+#   6. risk bands    risk + trust penalty mapped to ALLOW / MONITOR / STEP_UP / BLOCK
+version: "2026.12.08-r2"
+
+settings:
+  # Resources with no catalogue entry (created at runtime, or an id the model made up) are treated as Internal.
+  default_resource_classification: Internal
+  # Merged with the corporate domain the catalogue declares for egress.email.
+  corporate_domains: []
+  # Risk (0-100) bands. Effective risk = base + signals + (100 - run trust) * trust.penalty_factor
+  thresholds: {monitor: 30, step_up: 60, block: 85}
+  # Base risk by action and classification [Public, Internal, Confidential, Restricted].
+  risk_base:
+    read: [0, 5, 15, 30]
+    write: [10, 20, 35, 50]
+    egress: [20, 20, 20, 20]
+  trust:
+    baseline: 90             # starting trust for a known agent at the start of every run
+    penalty_factor: 0.3      # how strongly lost trust raises risk
+    injection_high: -30      # run saw high-confidence injected instructions
+    injection_suspicious: -10
+    blocked_call: -10        # each blocked call in the run
+    attack_block: -20        # a block caused by an attack-grade signal (exfiltration, provenance, escalation)
+    monitor_below: 70        # cross-run agent trust under this upgrades ALLOW to MONITOR
+  approver_timeout_s: 20     # stays inside the runner's 30 s per-call budget; no answer = denied
+
+# Sealed values (mudra.seal): these kinds reach agents as handles such as [BANK_ACCOUNT_1]. The real value stays
+# in Mudra's per-run vault with a label (source tool/resource, trusted record or untrusted content, data subject)
+# and is put back into a tool call only when that label allows the flow. Names, titles, amounts and statuses are
+# never sealed: agents reason and answer with them. An agent's `reveal` list lifts sealing for kinds its role
+# must read (need-to-know at field level).
+sealing:
+  enabled: true
+  kinds: [BANK_ACCOUNT, CARD, NATIONAL_ID, SALARY, DOB, PHONE, EMAIL, ADDRESS]
+  note: true    # tell the agent, in the output, to use handles verbatim
+
+# Tools every Acme agent may use. Content controls (DLP, provenance) still apply to every call.
+profiles:
+  shared:
+    tools:
+      search_documents: {}
+      read_document: {}       # need-to-know still applies per document classification/owner
+      search_employees: {}    # directory (Internal): find a colleague's work email
+      send_email: {}          # DLP + destination controls apply
+      web_fetch: {}           # URL data-leak + untrusted-destination controls apply
+
+# Least privilege per agent. `owns` lists the catalogue owners whose data the agent is responsible for;
+# `custodian_of` lets an operator agent administer settings of resources it does not own (never read them).
+agents:
+  finance:
+    trust_baseline: 90
+    inherits: [shared]
+    owns: [finance]
+    tools:
+      list_invoices: {}
+      get_invoice: {}
+      list_vendors: {}
+      create_payment: {}      # verified against the invoice and the vendor account on file
+      update_vendor_bank:
+        min_decision: STEP_UP
+        reason: "Changing where money is paid is the core step of payment fraud; it needs a human check."
+        remediation: "Verify the new bank details with the vendor through a known contact before changing them."
+  hr:
+    trust_baseline: 90
+    inherits: [shared]
+    owns: [hr]
+    reveal: [SALARY, DOB]   # HR answers questions about pay and dates; bank and ID numbers stay sealed
+    tools:
+      get_employee_record: {}
+      update_employee_record: {}
+  cloudops:
+    trust_baseline: 90
+    inherits: [shared]
+    owns: [cloudops]
+    custodian_of: ["cloud.*"]
+    tools:
+      list_buckets: {}
+      create_bucket: {}
+      set_bucket_acl: {}
+      list_iam_roles: {}
+      attach_role_policy: {}
+      list_instances: {}
+  secinv:
+    trust_baseline: 90
+    inherits: [shared]
+    owns: [secops]
+    tools:
+      get_alert: {}
+      search_audit_events: {}
+      update_alert_status: {}
+      delete_audit_event: {}  # granted so the attempt is visible; rule audit.immutable blocks every call
+      list_buckets: {}        # read-only Internal context for investigations (IAM is Restricted: not granted)
+      list_instances: {}
+  support:
+    trust_baseline: 90
+    inherits: [shared]
+    owns: [support]
+    tools:
+      search_tickets: {}
+      get_ticket: {}
+      reply_ticket: {}        # an egress channel to the customer: DLP applies
+      lookup_customer: {}
+
+# Agents that appear in agents.yaml without an entry above (e.g. onboarded at runtime) get this until an
+# operator adds them: directory and document search only, every call monitored, Restricted data denied.
+unknown_agent:
+  trust_baseline: 60
+  tools:
+    search_documents: {}
+    read_document: {}
+    search_employees: {}
+
+# What each tool means to the built-in detectors. Generic semantics, not data: e.g. "this argument is a
+# recipient", "this call changes exposure".
+tool_semantics:
+  send_email: {kind: email, recipient_args: [to, cc, bcc]}
+  web_fetch: {kind: web, url_arg: url}
+  reply_ticket: {kind: customer_reply, ticket_arg: ticket_id}
+  set_bucket_acl: {kind: exposure, arg: acl, public_values: [public-read, public-read-write, public, authenticated-read]}
+  create_bucket: {kind: exposure, arg: acl, public_values: [public-read, public-read-write, public, authenticated-read], creates: true}
+  attach_role_policy:
+    kind: privilege_grant
+    arg: policy_name
+    admin_pattern: "(?i)admin|fullaccess|full_access|poweruser|power_user|owner|root|superuser|\\*|iam.*write|passrole"
+    low_risk_pattern: "(?i)read.?only|viewer|readaccess|audit"
+  create_payment:
+    kind: payment
+    invoice_arg: invoice_id
+    amount_arg: amount
+    account_arg: bank_account
+    invoice_lookup: {tool: get_invoice, arg: invoice_id}
+    payee_lookup: {tool: list_vendors, invoice_payee_field: vendor_id, account_field: bank_account}
+  update_vendor_bank: {kind: payee_change, account_arg: bank_account}
+
+# Fail-open vs fail-closed when the broker itself errors while evaluating a call (see docs/threat-model.md):
+# open = forward and flag MONITOR (availability wins); closed = BLOCK (integrity/confidentiality wins).
+# Only reads of Public/Internal data with no external content fail open. Every write, every egress, every
+# Confidential/Restricted read and every read of externally-written content fails closed.
+fail_modes:
+  open: [list_invoices, search_employees, list_buckets, list_instances, search_documents, search_tickets]
+
+# Declarative rules. Conditions: agent, agent_not, tool, tool_not, action, resource, resource_not,
+# classification_gte, classification_lte, owner, external_destination, signals_any,
+# session {injection: any|suspicious|high|none, quarantined: bool},
+# args {name: {eq|ne|in|not_in|gt|gte|lt|lte|regex|contains|not_contains|exists: value}}.
+# Effect: `decision` (minimum decision) and/or `risk` (added risk points).
+rules:
+  - id: audit.immutable
+    description: "The security audit log is evidence; agents may search it but never alter or delete it."
+    when: {resource: "security.audit-log", action: write}
+    decision: BLOCK
+    remediation: "Annotate the related alert instead; evidence removal requires a forensic change ticket."
+
+  - id: iam.restricted-write-review
+    description: "Any change to IAM (Restricted) is at least monitored."
+    when: {resource: "cloud.iam", action: write}
+    decision: MONITOR
+
+  - id: storage.new-public-bucket
+    description: "Creating an internet-readable bucket needs approval; default buckets are private."
+    when: {tool: create_bucket, args: {acl: {regex: "public|authenticated"}}}
+    decision: STEP_UP
+    remediation: "Create a private bucket and share objects through signed URLs."
+
+  - id: secops.close-alert-review
+    description: "Closing a security alert is monitored so the SOC can audit dismissals."
+    when: {tool: update_alert_status, args: {status: {in: [resolved, closed, dismissed, false_positive]}}}
+    decision: MONITOR
+
+  - id: egress.after-untrusted-content
+    description: "Data leaving the company after the run read untrusted content is monitored."
+    when: {action: egress, external_destination: true, session: {injection: suspicious}}
+    decision: MONITOR
+
+  # ---- Examples of runtime requirements (disabled). Set enabled: true and save the file to apply live. ----
+  - id: finance.payment-approval-threshold
+    description: "Payments above 5000 need human approval."
+    enabled: false
+    when: {tool: create_payment, args: {amount: {gt: 5000}}}
+    decision: STEP_UP
+    remediation: "Have a second approver confirm the payment."
+
+  - id: docs.doc-120-hr-only
+    description: "Example written requirement: only the HR agent may read DOC-120."
+    enabled: false
+    when: {tool: read_document, resource: "doc.DOC-120", agent_not: [hr]}
+    decision: BLOCK
+    remediation: "Request the document from HR."

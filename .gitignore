@@ -1,0 +1,31 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+# runtime state: audit logs, signing keys, run logs
+audit/
+.mudra/
+runs/
+*.jsonl
+# organiser material (not ours to redistribute)
+sentinel-sandbox/
+sentinel-sandbox-v1.1.zip
+Zscaler_Draft_2_compressed_W0Ks6bV.pdf
+.remember/
+.DS_Store
+.parda/
+# LaTeX build output (the PDF itself is kept)
+docs/proposal/*.aux
+docs/proposal/*.log
+docs/proposal/*.out
+docs/proposal/*.toc
+*.secret
+.sentinel/
+# competition submission material: submitted separately, not part of the product repo
+submission/
+docs/proposal/
+docs/video-script.md
+docs/eval-report.md
+docs/img/dashboard-proposal.png
+scripts/matrix_table.py

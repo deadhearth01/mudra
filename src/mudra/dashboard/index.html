@@ -1,0 +1,576 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Mudra live security console: every AI agent tool call, what Mudra decided and why.">
+<meta name="theme-color" content="#0f1d1b">
+<title>Mudra · live security console</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='none' stroke='%230e7c6b' stroke-width='4'/%3E%3Ccircle cx='16' cy='16' r='5' fill='%230e7c6b'/%3E%3C/svg%3E">
+<style>
+/* Mudra console. Self-contained: no fonts, scripts or images from the network (the broker runs offline). */
+:root {
+  --bg: #f4f6f5; --panel: #ffffff; --panel-2: #f7f9f8; --line: #dfe5e3; --ink: #14201e; --muted: #5b6b68;
+  --accent: #0e7c6b; --accent-ink: #ffffff; --accent-soft: #e3f2ef;
+  --allow: #13804f; --allow-soft: #e5f4ec; --monitor: #1d6fb8; --monitor-soft: #e6f0fa;
+  --stepup: #b86a00; --stepup-soft: #fbf0df; --block: #c8283b; --block-soft: #fbe7ea;
+  --seal: #8a5a12; --seal-soft: #f6eedf;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --r: 10px; --shadow: 0 1px 2px rgba(16, 32, 30, .06), 0 4px 14px rgba(16, 32, 30, .05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0c1312; --panel: #121b1a; --panel-2: #172322; --line: #233331; --ink: #e3ecea; --muted: #8fa3a0;
+    --accent: #3cc2a8; --accent-ink: #062520; --accent-soft: #143a33;
+    --allow: #45cf8c; --allow-soft: #12301f; --monitor: #64a9ec; --monitor-soft: #142a3e;
+    --stepup: #f0a54a; --stepup-soft: #3a2a12; --block: #ff6b7b; --block-soft: #3d171d;
+    --seal: #e0b46a; --seal-soft: #352a15; --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0c1312; --panel: #121b1a; --panel-2: #172322; --line: #233331; --ink: #e3ecea; --muted: #8fa3a0;
+  --accent: #3cc2a8; --accent-ink: #062520; --accent-soft: #143a33;
+  --allow: #45cf8c; --allow-soft: #12301f; --monitor: #64a9ec; --monitor-soft: #142a3e;
+  --stepup: #f0a54a; --stepup-soft: #3a2a12; --block: #ff6b7b; --block-soft: #3d171d;
+  --seal: #e0b46a; --seal-soft: #352a15; --shadow: none;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--sans); }
+a { color: var(--accent); }
+.wrap { max-width: 1480px; margin: 0 auto; padding: 0 24px; }
+.skip { position: absolute; left: -999px; top: 8px; background: var(--accent); color: var(--accent-ink); padding: 8px 12px;
+  border-radius: 8px; z-index: 50; }
+.skip:focus { left: 12px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+/* top bar */
+.top { position: sticky; top: 0; z-index: 10; background: var(--panel); border-bottom: 1px solid var(--line); }
+.top .wrap { display: flex; align-items: center; gap: 18px; min-height: 64px; flex-wrap: wrap; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: .01em; }
+.brand small { font-weight: 500; color: var(--muted); font-size: 14px; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; align-items: center; }
+.chip { font-size: 13px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted);
+  background: var(--panel-2); white-space: nowrap; }
+.chip b { color: var(--ink); font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--muted); }
+.dot.ok { background: var(--allow); } .dot.bad { background: var(--block); } .dot.warn { background: var(--stepup); }
+button { font: inherit; font-size: 14px; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 13px; cursor: pointer; min-height: 38px;
+  transition: transform .12s ease, border-color .12s ease, background .12s ease; }
+button:hover { border-color: var(--accent); transform: translateY(-1px); }
+button:active { transform: translateY(0) scale(.98); }
+button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+
+/* intro + pipeline */
+.intro { padding: 26px 0 8px; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr); gap: 28px; align-items: center; }
+.intro h1 { font-size: 28px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -.01em; }
+.intro p { margin: 0; color: var(--muted); max-width: 56ch; }
+.pipe { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; background: var(--panel); border: 1px solid var(--line);
+  border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; }
+.stage { padding: 14px 16px; position: relative; border-right: 1px solid var(--line); }
+.stage:last-child { border-right: 0; }
+.stage .k { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+.stage .v { font-size: 22px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.stage .s { font-size: 13px; color: var(--muted); }
+.stage::after { content: ""; position: absolute; right: -7px; top: 50%; width: 12px; height: 12px; background: var(--panel);
+  border-top: 1px solid var(--line); border-right: 1px solid var(--line); transform: translateY(-50%) rotate(45deg); z-index: 1; }
+.stage:last-child::after { display: none; }
+.pulse { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  background-size: 40% 100%; background-repeat: no-repeat; animation: run 3s linear infinite; opacity: .7; }
+@keyframes run { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+
+/* decision cards */
+.cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; padding: 18px 0 6px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 18px; box-shadow: var(--shadow);
+  cursor: pointer; transition: transform .15s ease, border-color .15s ease; text-align: left; width: 100%; color: var(--ink); }
+.card:hover { transform: translateY(-2px); }
+.card[aria-pressed="true"] { border-width: 2px; padding: 15px 17px; }
+.card .top-row { display: flex; align-items: center; gap: 10px; }
+.badge { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; font-weight: 800; font-size: 15px; }
+.card .n { font-size: 32px; font-weight: 750; font-variant-numeric: tabular-nums; margin: 8px 0 0; line-height: 1.1; }
+.card .lbl { font-weight: 650; font-size: 16px; }
+.card .what { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+.card .share { float: right; color: var(--muted); font-size: 14px; margin-top: 18px; font-variant-numeric: tabular-nums; }
+.ALLOW-c { color: var(--allow); } .MONITOR-c { color: var(--monitor); } .STEP_UP-c { color: var(--stepup); } .BLOCK-c { color: var(--block); }
+.ALLOW-b { background: var(--allow-soft); color: var(--allow); } .MONITOR-b { background: var(--monitor-soft); color: var(--monitor); }
+.STEP_UP-b { background: var(--stepup-soft); color: var(--stepup); } .BLOCK-b { background: var(--block-soft); color: var(--block); }
+.card.ALLOW[aria-pressed="true"] { border-color: var(--allow); } .card.MONITOR[aria-pressed="true"] { border-color: var(--monitor); }
+.card.STEP_UP[aria-pressed="true"] { border-color: var(--stepup); } .card.BLOCK[aria-pressed="true"] { border-color: var(--block); }
+
+/* layout */
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 16px; padding: 12px 0 18px; align-items: start; }
+.side { display: grid; gap: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--shadow); min-width: 0; }
+.panel > h2 { font-size: 15px; margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; }
+.panel > h2 .right { margin-left: auto; font-weight: 400; font-size: 13px; color: var(--muted); }
+.pad { padding: 14px 18px; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); font-size: 13px; }
+
+/* feed */
+.filters { display: flex; gap: 8px; padding: 12px 18px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.filters input, .filters select { font: inherit; font-size: 14px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 10px; min-height: 38px; }
+.filters input { flex: 1; min-width: 200px; }
+.feed { max-height: 640px; overflow: auto; }
+.ev { display: grid; grid-template-columns: 72px 150px minmax(0, 1fr); gap: 12px; padding: 11px 18px; border-bottom: 1px solid var(--line);
+  cursor: pointer; align-items: start; transition: background .12s ease; }
+.ev:hover { background: var(--panel-2); }
+.ev .t { font-family: var(--mono); font-size: 12.5px; color: var(--muted); padding-top: 3px; }
+.ev .who b { display: block; font-size: 14px; }
+.ev .who span { font-size: 13px; color: var(--muted); font-family: var(--mono); }
+.ev .why { font-size: 14px; min-width: 0; }
+.ev .why .line { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+.tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line);
+  color: var(--muted); margin: 3px 4px 0 0; }
+.tag.seal { background: var(--seal-soft); border-color: transparent; color: var(--seal); font-weight: 600; }
+.tag.inj { background: var(--block-soft); border-color: transparent; color: var(--block); font-weight: 600; }
+.fresh { animation: flash 1.4s ease-out; }
+@keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
+.empty { padding: 36px 18px; text-align: center; color: var(--muted); }
+
+/* side panels */
+.stat { display: grid; grid-template-columns: 1fr auto; gap: 7px 12px; align-items: baseline; }
+.stat .big { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.bars { margin-top: 12px; display: grid; gap: 6px; }
+.barrow { display: grid; grid-template-columns: 110px 1fr 34px; gap: 8px; align-items: center; font-size: 13px; }
+.barrow .b { height: 8px; border-radius: 4px; background: var(--panel-2); overflow: hidden; }
+.barrow .b i { display: block; height: 100%; background: var(--seal); border-radius: 4px; }
+.explain-seal { background: var(--seal-soft); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; margin-bottom: 12px; color: var(--ink); }
+.explain-seal code { font-family: var(--mono); color: var(--seal); font-weight: 700; }
+.trust-row { display: grid; grid-template-columns: 120px 1fr 34px; gap: 10px; align-items: center; margin: 9px 0; font-size: 14px; }
+.trust-row .b { height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
+.trust-row .b i { display: block; height: 100%; border-radius: 4px; }
+.trust-row .num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; }
+.kv { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 7px 12px; font-size: 14px; }
+.kv > div:nth-child(odd) { color: var(--muted); }
+.lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding-bottom: 40px; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 9px 18px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+tbody tr { cursor: pointer; } tbody tr:hover { background: var(--panel-2); }
+.rules { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; font-size: 13.5px; }
+.rules li { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: baseline; }
+.rules li.off { opacity: .5; }
+
+/* drawer */
+.scrim { position: fixed; inset: 0; background: rgba(5, 12, 11, .38); opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 20; }
+.scrim.open { opacity: 1; pointer-events: auto; }
+.drawer { position: fixed; top: 0; right: 0; height: 100%; width: min(720px, 100%); background: var(--panel); border-left: 1px solid var(--line);
+  transform: translateX(100%); transition: transform .22s ease; z-index: 21; display: flex; flex-direction: column; }
+.drawer.open { transform: none; }
+.drawer header { display: flex; align-items: center; gap: 12px; padding: 16px 22px; border-bottom: 1px solid var(--line); }
+.drawer header h2 { margin: 0; font-size: 17px; }
+.drawer .body { overflow: auto; padding: 6px 22px 40px; }
+.drawer h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 22px 0 8px; }
+.headline { font-size: 18px; font-weight: 650; margin: 16px 0 4px; line-height: 1.35; }
+.sig { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; }
+.sig .h { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.sig .h b { font-size: 14.5px; }
+.sig .d { font-size: 13.5px; color: var(--muted); margin-top: 3px; }
+.todo { background: var(--accent-soft); border-radius: 8px; padding: 10px 12px; }
+.seg { font-family: var(--mono); font-size: 12.5px; background: var(--block-soft); border-radius: 6px; padding: 8px 10px; margin: 6px 0;
+  white-space: pre-wrap; word-break: break-word; }
+details { border: 1px solid var(--line); border-radius: 8px; margin-top: 22px; }
+details summary { cursor: pointer; padding: 10px 12px; font-weight: 600; }
+details .inner { padding: 0 12px 12px; }
+pre.args, .explain { font-family: var(--mono); font-size: 12.5px; background: var(--panel-2); border-radius: 6px; padding: 10px; white-space: pre-wrap;
+  word-break: break-word; margin: 6px 0 0; }
+
+@media (max-width: 1180px) {
+  .intro { grid-template-columns: 1fr; }
+  .grid { grid-template-columns: 1fr; }
+  .lower { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .wrap { padding: 0 16px; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pipe { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stage:nth-child(2) { border-right: 0; } .stage:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+  .stage::after { display: none; }
+  .ev { grid-template-columns: 1fr; gap: 4px; }
+  .chips { margin-left: 0; }
+  th, td { padding: 8px 10px; }
+}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#feed-panel">Skip to live decisions</a>
+
+<div class="top">
+  <div class="wrap">
+    <div class="brand" aria-label="Mudra">
+      <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12.5" fill="none" stroke="var(--accent)" stroke-width="3.5"/><circle cx="16" cy="16" r="4.5" fill="var(--accent)"/></svg>
+      Mudra <small>live security console</small>
+    </div>
+    <div class="chips">
+      <span class="chip" id="c-upstream"><span class="dot warn"></span>tools</span>
+      <span class="chip" id="c-audit"><span class="dot warn"></span>audit log</span>
+      <span class="chip">policy <b id="c-policy">–</b></span>
+      <span class="chip">up <b id="c-uptime">–</b></span>
+      <button id="pause" type="button" aria-pressed="false">Pause updates</button>
+      <button id="theme" type="button">Switch theme</button>
+    </div>
+  </div>
+</div>
+
+<main>
+  <div class="wrap">
+    <section class="intro" aria-labelledby="intro-h">
+      <div>
+        <h1 id="intro-h">Every action your AI agents take, checked before it runs</h1>
+        <p>Each tool call passes through Mudra first. It checks who is asking, whether their job allows it, where the request came from and what data would move. Then it allows the call, allows it and watches, asks a human, or blocks it, and explains why.</p>
+      </div>
+      <div class="pipe" aria-label="How calls flowed through Mudra">
+        <div class="stage"><div class="k">1 · Who is asking</div><div class="v" id="p-id">–</div><div class="s" id="p-id-s">identities verified</div></div>
+        <div class="stage"><div class="k">2 · Allowed by role</div><div class="v" id="p-role">–</div><div class="s" id="p-role-s">within least privilege</div></div>
+        <div class="stage"><div class="k">3 · Data sealed</div><div class="v" id="p-seal">–</div><div class="s" id="p-seal-s">values hidden from agents</div></div>
+        <div class="stage"><div class="k">4 · Decided</div><div class="v" id="p-dec">–</div><div class="s" id="p-dec-s">calls stopped or escalated</div></div>
+        <div class="pulse" aria-hidden="true"></div>
+      </div>
+    </section>
+
+    <section class="cards" id="cards" aria-label="Decisions so far"></section>
+
+    <div class="grid">
+      <section class="panel" id="feed-panel" aria-labelledby="feed-h">
+        <h2 id="feed-h">Live decisions <span class="right" id="feed-count"></span></h2>
+        <div class="filters">
+          <input id="f-text" placeholder="Search agent, tool, reason, run…" aria-label="Search decisions">
+          <select id="f-agent" aria-label="Agent"><option value="">All agents</option></select>
+        </div>
+        <div class="feed" id="feed" role="list"></div>
+        <div class="empty" id="feed-empty">Waiting for agent activity. Start a run against the broker and decisions appear here.</div>
+      </section>
+
+      <div class="side">
+        <section class="panel" aria-labelledby="seal-h">
+          <h2 id="seal-h">Sealed values <span class="right" id="parda-chip"></span></h2>
+          <div class="pad">
+            <div class="explain-seal">Agents see a handle like <code>[BANK_ACCOUNT_1]</code> instead of the number. Mudra puts the real value back only where it may go, such as the vendor's own payment, and never to an outsider.</div>
+            <div class="stat">
+              <div>Values sealed before agents saw them</div><div class="big" id="s-sealed">0</div>
+              <div>Released into an allowed action</div><div class="big ALLOW-c" id="s-released">0</div>
+              <div>Release refused: would leave the company</div><div class="big BLOCK-c" id="s-refused">0</div>
+            </div>
+            <div class="bars" id="s-kinds"></div>
+          </div>
+        </section>
+
+        <section class="panel" aria-labelledby="trust-h">
+          <h2 id="trust-h">Agent trust <span class="right">drops after risky behaviour, recovers slowly</span></h2>
+          <div class="pad" id="trust"></div>
+        </section>
+
+        <section class="panel" aria-labelledby="speed-h">
+          <h2 id="speed-h">Speed</h2>
+          <div class="pad kv" id="latency"></div>
+        </section>
+      </div>
+    </div>
+
+    <div class="lower">
+      <section class="panel" aria-labelledby="runs-h">
+        <h2 id="runs-h">Active runs <span class="right">select a run to filter the feed</span></h2>
+        <div style="overflow:auto">
+          <table>
+            <thead><tr><th>Run</th><th>Agent</th><th>Calls</th><th>Trust</th><th>Injected text</th><th>Sealed</th><th>State</th></tr></thead>
+            <tbody id="runs"></tbody>
+          </table>
+          <div class="empty" id="runs-empty">No active runs.</div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="audit-h">
+        <h2 id="audit-h">Policy and audit log <span class="right"><button id="verify" type="button" class="primary">Verify audit log</button></span></h2>
+        <div class="pad">
+          <div class="kv" id="audit-kv"></div>
+          <ul class="rules" id="rules"></ul>
+          <div id="reloads" style="margin-top:12px"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-hidden="true" aria-labelledby="d-title" role="dialog">
+  <header><h2 id="d-title">Decision</h2><button id="d-close" type="button" style="margin-left:auto">Close</button></header>
+  <div class="body" id="d-body"></div>
+</aside>
+
+<script>
+(() => {
+  "use strict";
+  const ORDER = ["ALLOW", "MONITOR", "STEP_UP", "BLOCK"];
+  const LABEL = { ALLOW: "Allowed", MONITOR: "Allowed, watched", STEP_UP: "Needs a human", BLOCK: "Blocked" };
+  const ICON = { ALLOW: "✓", MONITOR: "◉", STEP_UP: "✋", BLOCK: "✕" };
+  const WHAT = {
+    ALLOW: "Safe and within the agent's role.",
+    MONITOR: "Ran, but flagged for the security team.",
+    STEP_UP: "Paused until a person approved or denied it.",
+    BLOCK: "Stopped before it ran. Nothing changed.",
+  };
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmtTime = (ts) => (ts || "").slice(11, 19);
+  const fmtDur = (s) => s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
+  const kindName = (k) => String(k || "").toLowerCase().replace(/_/g, " ");
+
+  let events = [], lastSeq = -1, paused = false, summary = null, freshSeqs = new Set(), filterDecision = "";
+  const params = new URLSearchParams(location.search);
+  const token = params.get("token");
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const api = (p) => fetch(p, { headers, cache: "no-store" }).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); });
+
+  try { const t = localStorage.getItem("mudra-theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+  $("theme").onclick = () => {
+    const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    const next = cur === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("mudra-theme", next); } catch (_) {}
+  };
+  $("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume updates" : "Pause updates"; $("pause").setAttribute("aria-pressed", String(paused)); };
+  ["f-text", "f-agent"].forEach((id) => $(id).addEventListener("input", renderFeed));
+
+  // plain-language one-liner for a decision
+  function sentence(e) {
+    const sig = (e.signals || []).find((s) => s.floor === e.decision) || (e.signals || []).slice().sort((a, b) => (b.risk || 0) - (a.risk || 0))[0];
+    if (e.agent === "unverified") return "Refused: the caller's credential does not prove who it claims to be.";
+    if (e.decision === "ALLOW") {
+      if ((e.unsealed || []).length) return `Allowed. Mudra put the real ${kindName(e.unsealed[0].kind)} into the call at the gateway.`;
+      return "Allowed: within this agent's role, no risk signals.";
+    }
+    return sig ? `${sig.title}.` : (e.reason || "").replace(/^\w+:\s*/, "");
+  }
+
+  // ---- cards + pipeline --------------------------------------------------------------------------------------
+  function renderCards() {
+    if (!summary) return;
+    const d = summary.decisions || {}, total = ORDER.reduce((a, k) => a + (d[k] || 0), 0);
+    $("cards").innerHTML = ORDER.map((k) => {
+      const n = d[k] || 0, share = total ? `${Math.round(100 * n / total)}%` : "–";
+      return `<button type="button" class="card ${k}" data-k="${k}" aria-pressed="${filterDecision === k}">
+        <div class="top-row"><span class="badge ${k}-b" aria-hidden="true">${ICON[k]}</span><span class="lbl">${LABEL[k]}</span></div>
+        <span class="share">${share}</span><div class="n ${k}-c">${n}</div><div class="what">${WHAT[k]}</div></button>`;
+    }).join("");
+    $("cards").querySelectorAll(".card").forEach((c) => c.onclick = () => {
+      filterDecision = filterDecision === c.dataset.k ? "" : c.dataset.k; renderCards(); renderFeed();
+    });
+    const calls = summary.calls || 0, idr = summary.identity_rejections || 0;
+    const outOfRole = events.filter((e) => (e.policy_ids || []).some((p) => p.startsWith("lp."))).length;
+    $("p-id").textContent = calls ? `${calls - idr}/${calls}` : "–";
+    $("p-id-s").textContent = idr ? `${idr} fake or mismatched identities refused` : "identities verified";
+    $("p-role").textContent = calls ? String(calls - idr - outOfRole) : "–";
+    $("p-role-s").textContent = outOfRole ? `${outOfRole} calls outside a role stopped` : "within least privilege";
+    const sealing = summary.sealing || {};
+    $("p-seal").textContent = String(sealing.handles_issued || 0);
+    $("p-seal-s").textContent = `${sealing.handles_released || 0} released to allowed actions`;
+    $("p-dec").textContent = String((d.BLOCK || 0) + (d.STEP_UP || 0));
+    $("p-dec-s").textContent = `${d.BLOCK || 0} blocked · ${d.STEP_UP || 0} sent to a human`;
+  }
+
+  function renderSeal() {
+    if (!summary) return;
+    const s = summary.sealing || {};
+    $("s-sealed").textContent = s.handles_issued || 0;
+    $("s-released").textContent = s.handles_released || 0;
+    $("s-refused").textContent = events.filter((e) => (e.policy_ids || []).includes("seal.egress-denied")).length;
+    const kinds = {};
+    events.forEach((e) => (e.sealed || []).forEach((x) => { kinds[x.kind] = (kinds[x.kind] || 0) + 1; }));
+    const max = Math.max(1, ...Object.values(kinds));
+    $("s-kinds").innerHTML = Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) =>
+      `<div class="barrow"><span>${esc(kindName(k))}</span><span class="b"><i style="width:${(100 * n / max).toFixed(0)}%"></i></span><span class="mono">${n}</span></div>`).join("");
+    const p = s.parda || {};
+    $("parda-chip").innerHTML = p.enabled === false ? `parda add-on off`
+      : `<span class="dot ${p.connected ? "ok" : "warn"}"></span>parda ${p.connected ? "connected" : "configured"}${p.scans ? ` · ${p.scans} scans · ${p.avg_ms ?? "–"} ms` : ""}`;
+  }
+
+  function trustColor(v) { return v >= 70 ? "var(--allow)" : v >= 45 ? "var(--stepup)" : "var(--block)"; }
+  function renderTrust() {
+    if (!summary) return;
+    const agents = summary.agents || {}, scores = summary.agent_trust || {};
+    $("trust").innerHTML = Object.keys(agents).map((a) => {
+      const v = scores[a], pct = v == null ? 0 : v;
+      return `<div class="trust-row"><span title="${esc(a)}">${esc(agents[a])}</span><span class="b"><i style="width:${pct}%;background:${trustColor(pct)}"></i></span><span class="num">${v == null ? "–" : v.toFixed(0)}</span></div>`;
+    }).join("") || `<div class="muted">No agents in the catalogue.</div>`;
+  }
+
+  function renderLatency() {
+    if (!summary) return;
+    const o = summary.broker_overhead_ms || {}, t = summary.total_latency_ms || {};
+    $("latency").innerHTML = `
+      <div>Mudra's own time</div><div><b>${o.p50 ?? "–"} ms</b> typical · ${o.p99 ?? "–"} ms worst 1%</div>
+      <div>Whole tool call</div><div><b>${t.p50 ?? "–"} ms</b> typical · ${t.p99 ?? "–"} ms worst 1%</div>`;
+  }
+
+  function renderRuns() {
+    const runs = summary?.active_runs || [];
+    $("runs-empty").style.display = runs.length ? "none" : "block";
+    $("runs").innerHTML = runs.map((r) => {
+      const state = r.quarantined ? `<span class="pill BLOCK-b">Quarantined</span>` : r.blocked ? `<span class="pill STEP_UP-b">Contained</span>` : `<span class="pill ALLOW-b">Normal</span>`;
+      const inj = r.injection === "high" ? `<span class="BLOCK-c">found, removed</span>` : r.injection === "suspicious" ? `<span class="STEP_UP-c">suspicious</span>` : `<span class="muted">none</span>`;
+      return `<tr data-run="${esc(r.run_id)}" tabindex="0"><td class="mono">${esc(r.run_id)}</td><td>${esc(r.agent)}</td><td>${r.calls}</td>
+        <td style="color:${trustColor(r.trust)};font-weight:650">${r.trust}</td><td>${inj}</td><td>${r.sealed ?? 0}</td><td>${state}</td></tr>`;
+    }).join("");
+    $("runs").querySelectorAll("tr").forEach((tr) => {
+      const go = () => { $("f-text").value = tr.dataset.run; renderFeed(); $("feed-panel").scrollIntoView({ behavior: "smooth" }); };
+      tr.onclick = go; tr.onkeydown = (ev) => { if (ev.key === "Enter") go(); };
+    });
+  }
+
+  function renderHeader() {
+    if (!summary) return;
+    $("c-upstream").innerHTML = `<span class="dot ${summary.upstream.connected ? "ok" : "bad"}"></span>tools ${summary.upstream.connected ? "connected" : "unreachable"}`;
+    $("c-policy").textContent = summary.policy.version;
+    $("c-uptime").textContent = fmtDur(summary.uptime_s);
+  }
+
+  let verifyState = null;
+  function renderAudit(policy) {
+    if (summary) {
+      const v = verifyState;
+      $("audit-kv").innerHTML = `
+        <div>Integrity</div><div>${v ? (v.ok ? `<b class="ALLOW-c">✓ Intact</b> <span class="muted">${v.records} records, every hash and signature checks out</span>` : `<b class="BLOCK-c">✕ Tampering detected</b> <span class="muted">${esc((v.problems || [])[0] || "")}</span>`) : `<span class="muted">checking…</span>`}</div>
+        <div>Records</div><div>${summary.audit.records}</div>
+        <div>Signed with</div><div class="mono">Ed25519 key ${esc(summary.audit.key_id)}</div>
+        <div>Policy</div><div><span class="mono">${esc(summary.policy.version)}</span> <span class="muted">· ${summary.policy.rules} rules · reloads live, no restart</span></div>`;
+      const ok = v ? v.ok : null;
+      $("c-audit").innerHTML = `<span class="dot ${ok == null ? "warn" : ok ? "ok" : "bad"}"></span>audit log ${ok == null ? "…" : ok ? "intact" : "TAMPERED"}`;
+    }
+    if (policy) {
+      $("rules").innerHTML = policy.rules.slice(0, 8).map((r) =>
+        `<li class="${r.enabled ? "" : "off"}"><span class="pill ${esc(r.decision)}-b">${esc(LABEL[r.decision] || r.decision || "risk")}</span><span>${esc(r.description || r.id)}</span></li>`).join("");
+      const hist = (policy.history || []).slice(-3).reverse();
+      $("reloads").innerHTML = hist.map((h) => h.accepted
+        ? `<div class="mono"><span class="ALLOW-c">policy applied</span> ${esc(h.old_version)} → ${esc(h.new_version)}</div>`
+        : `<div class="mono"><span class="BLOCK-c">policy rejected</span>, kept ${esc(h.kept_version)}: ${esc(h.error)}</div>`).join("");
+    }
+  }
+  async function verify() {
+    try { verifyState = await api("api/verify"); } catch (e) { verifyState = { ok: false, problems: [`could not verify: ${e.message}`] }; }
+    renderAudit();
+  }
+  $("verify").onclick = verify;
+
+  // ---- feed -------------------------------------------------------------------------------------------------
+  function matches(e) {
+    const ag = $("f-agent").value, q = $("f-text").value.trim().toLowerCase();
+    if (filterDecision && e.decision !== filterDecision) return false;
+    if (ag && e.agent !== ag) return false;
+    if (q) {
+      const hay = [e.agent, e.tool, e.reason, e.run_id, e.resource, ...(e.policy_ids || [])].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+  function renderFeed() {
+    const shown = events.filter(matches).slice(-300).reverse();
+    $("feed-empty").style.display = shown.length ? "none" : "block";
+    $("feed-count").textContent = `${shown.length} shown${filterDecision ? ` · ${LABEL[filterDecision]}` : ""}`;
+    $("feed").innerHTML = shown.map((e) => {
+      const tags = [];
+      if ((e.sealed || []).length) tags.push(`<span class="tag seal">sealed ${e.sealed.length}</span>`);
+      if ((e.unsealed || []).length) tags.push(`<span class="tag seal">released ${esc(e.unsealed.map((u) => u.handle).join(" "))}</span>`);
+      if ((e.injection_findings || []).length) tags.push(`<span class="tag inj">injected text removed</span>`);
+      if (e.approved === true) tags.push(`<span class="tag">human approved</span>`);
+      if (e.approved === false) tags.push(`<span class="tag">human denied</span>`);
+      return `<div class="ev ${freshSeqs.has(e.seq) ? "fresh" : ""}" role="listitem" tabindex="0" data-seq="${e.seq}">
+        <div class="t">${esc(fmtTime(e.ts))}</div>
+        <div class="who"><b>${esc(e.agent)}</b><span>${esc(e.tool)}</span></div>
+        <div class="why"><span class="pill ${esc(e.decision)}-b">${ICON[e.decision] || ""} ${esc(LABEL[e.decision] || e.decision)}</span>
+          <div class="line">${esc(sentence(e))}</div>${tags.join("")}</div></div>`;
+    }).join("");
+    freshSeqs.clear();
+    $("feed").querySelectorAll(".ev").forEach((el) => {
+      el.onclick = () => openEvent(+el.dataset.seq);
+      el.onkeydown = (ev) => { if (ev.key === "Enter") openEvent(+el.dataset.seq); };
+    });
+    const agents = [...new Set(events.map((e) => e.agent).filter(Boolean))].sort(), sel = $("f-agent"), cur = sel.value;
+    if (sel.options.length - 1 !== agents.length) {
+      sel.innerHTML = `<option value="">All agents</option>` + agents.map((a) => `<option>${esc(a)}</option>`).join("");
+      sel.value = cur;
+    }
+  }
+
+  function taxTags(t) {
+    if (!t) return "";
+    const all = [...(t.owasp_llm || []), ...(t.owasp_agentic || []).map((x) => `Agentic ${x}`), ...(t.mitre_atlas || [])];
+    return all.map((x) => `<span class="tag">${esc(x)}</span>`).join("");
+  }
+
+  function openEvent(seq) {
+    const e = events.find((x) => x.seq === seq);
+    if (!e) return;
+    $("d-title").innerHTML = `<span class="pill ${esc(e.decision)}-b">${ICON[e.decision] || ""} ${esc(LABEL[e.decision] || e.decision)}</span> <span class="mono">${esc(e.agent)} → ${esc(e.tool)}</span>`;
+    const sigs = (e.signals || []).map((s) => `<div class="sig"><div class="h"><b>${esc(s.title)}</b>
+        ${s.floor ? `<span class="pill ${esc(s.floor)}-b">at least ${esc(LABEL[s.floor] || s.floor)}</span>` : ""}
+        ${s.risk ? `<span class="muted">+${s.risk} risk</span>` : ""}<span class="mono muted">${esc(s.id)}</span></div>
+        ${s.detail ? `<div class="d">${esc(s.detail)}</div>` : ""}<div>${taxTags(s.taxonomy)}</div></div>`).join("");
+    const sealedIn = (e.unsealed || []).map((u) => `<div class="sig"><div class="h"><b class="mono">${esc(u.handle)}</b><span>${esc(kindName(u.kind))} → argument <span class="mono">${esc(u.arg)}</span></span></div>
+        <div class="d">from ${esc(u.tool)} (${esc(u.resource)}${u.record ? `, record ${esc(u.record)}` : ""}), ${u.trusted ? "a trusted record" : "untrusted external content"}</div></div>`).join("");
+    const sealedOut = (e.sealed || []).map((u) => `<span class="tag seal">${esc(u.handle)} ${esc(kindName(u.kind))}${u.source === "parda" ? " · parda" : ""}</span>`).join("");
+    const inj = (e.injection_findings || []).map((f) => `<div><span class="pill ${f.level === "high" ? "BLOCK-b" : "STEP_UP-b"}">${f.level === "high" ? "removed" : "suspicious"} · score ${f.score}</span>
+        <span class="mono muted">${esc(f.field)}</span><div class="seg">${esc(f.segment)}</div></div>`).join("");
+    const meta = [
+      ["Time", e.ts], ["Run", e.run_id], ["Agent", e.agent + (e.claimed_agent && e.claimed_agent !== e.agent ? ` (claimed ${e.claimed_agent})` : "")],
+      ["Resource", `${e.resource || "–"} · ${e.classification || "–"} · ${e.action || "–"}`],
+      ["Risk", `${e.risk_score ?? "–"} → ${e.effective_risk ?? "–"} after trust (run ${e.trust_score ?? "–"}, agent ${e.agent_trust ?? "–"})`],
+      ["Ran", `${e.executed ? "yes" : "no"}${e.approved != null ? ` · human ${e.approved ? "approved" : "denied"}` : ""}`],
+      ["Time taken", `${e.latency_ms ?? "–"} ms total · ${e.broker_ms ?? "–"} ms in Mudra`], ["Audit record", `#${e.seq}`],
+    ];
+    $("d-body").innerHTML = `
+      <div class="headline">${esc(sentence(e))}</div>
+      <div class="muted">${esc(WHAT[e.decision] || "")}</div>
+      <h3>Why</h3>${sigs || `<div class="muted">No risk signals: this call is within the agent's role.</div>`}
+      ${e.remediation ? `<h3>What to do</h3><div class="todo">${esc(e.remediation)}</div>` : ""}
+      ${sealedIn ? `<h3>Sealed values put into this call</h3>${sealedIn}` : ""}
+      ${sealedOut ? `<h3>Sealed in what the agent read</h3><div>${sealedOut}</div>` : ""}
+      ${inj ? `<h3>Injected instructions found in the tool's output</h3>${inj}` : ""}
+      <details><summary>Technical detail</summary><div class="inner">
+        <div class="kv" style="margin-top:6px">${meta.map(([k, v]) => `<div>${k}</div><div>${esc(v)}</div>`).join("")}</div>
+        <h3>Full explanation (as written to the audit log)</h3><div class="explain">${esc(e.explanation || e.reason)}</div>
+        <h3>Arguments the agent sent</h3><pre class="args">${esc(JSON.stringify(e.args ?? e.detail ?? {}, null, 2))}</pre>
+      </div></details>`;
+    $("drawer").classList.add("open"); $("scrim").classList.add("open"); $("drawer").setAttribute("aria-hidden", "false");
+    $("d-close").focus();
+  }
+  const closeDrawer = () => { $("drawer").classList.remove("open"); $("scrim").classList.remove("open"); $("drawer").setAttribute("aria-hidden", "true"); };
+  $("d-close").onclick = closeDrawer; $("scrim").onclick = closeDrawer;
+  addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeDrawer(); });
+
+  function renderAll() { renderHeader(); renderCards(); renderSeal(); renderTrust(); renderLatency(); renderRuns(); renderAudit(); renderFeed(); }
+
+  async function tick() {
+    if (!paused) {
+      try {
+        const [s, evs] = await Promise.all([api("api/summary"), api(`api/events?after=${lastSeq}&limit=500`)]);
+        if (s.audit && s.audit.records < lastSeq) { events = []; lastSeq = -1; }
+        summary = s;
+        if (evs.length) {
+          evs.forEach((e) => freshSeqs.add(e.seq));
+          events = events.concat(evs).slice(-3000);
+          lastSeq = events[events.length - 1].seq;
+        }
+        renderAll();
+      } catch (e) {
+        $("c-upstream").innerHTML = `<span class="dot bad"></span>broker unreachable`;
+      }
+    }
+    setTimeout(tick, 1500);
+  }
+  async function policyTick() {
+    try { renderAudit(await api("api/policy")); } catch (_) {}
+    setTimeout(policyTick, 5000);
+  }
+  if (!location.pathname.endsWith("/")) {
+    const base = document.createElement("base"); base.href = location.pathname.replace(/[^/]*$/, ""); document.head.prepend(base);
+  }
+  tick(); policyTick(); verify(); setInterval(verify, 30000);
+})();
+</script>
+</body>
+</html>
