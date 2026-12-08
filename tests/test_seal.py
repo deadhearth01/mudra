@@ -110,3 +110,10 @@ def test_hr_reveal_list_keeps_salary_visible(make_ctx):
     rec = {"id": "E-7", "name": "Ola", "title": "Analyst", "salary": 143250, "bank_account": "NL91 ABNA 0417 1643 00"}
     _, insp = _read(make_ctx, "hr", "get_employee_record", {"employee_id": "E-7"}, rec)
     assert "143250" in insp.output and "NL91" not in insp.output
+
+
+def test_error_output_is_sealed_too(make_ctx):
+    # a failing tool that echoes the account back must not hand the raw value to the agent
+    ctx = make_ctx("finance", "create_payment", {"invoice_id": "INV-1042", "amount": 9800.0}, None)
+    insp = engine.inspect(ctx, "Error: payment to NL91 ABNA 0417 1643 00 rejected by the bank", is_error=True)
+    assert "NL91" not in insp.output and "[BANK_ACCOUNT_" in insp.output

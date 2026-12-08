@@ -197,12 +197,28 @@ def _printable(raw: bytes) -> str | None:
     return s
 
 
-def decoded_views(text: str, limit: int = 20) -> str:
+DECODE_BUDGET = 256_000  # characters of encoded tokens decoded per outbound call
+
+
+def _budgeted(tokens: list[str], budget: int) -> list[str]:
+    """Distinct tokens, longest first, until the character budget is spent. A budget, not a token count: padding a
+    message with decoy tokens cannot push the real payload out of view (outbound args are far smaller than this)."""
+    out, used = [], 0
+    for tok in sorted(dict.fromkeys(tokens), key=len, reverse=True):
+        used += len(tok)
+        if used > budget:
+            break
+        out.append(tok)
+    return out
+
+
+def decoded_views(text: str, budget: int = DECODE_BUDGET) -> str:
     """Readable text hidden in base64 / base64url / hex / percent-encoding inside outbound content, so DLP sees data
     that was encoded to slip past it. Tokens that decode to binary noise are ignored."""
     out: list[str] = []
-    tokens = B64_TOKEN_RE.findall(text)[:limit]
-    tokens += [p for tok in tokens if "/" in tok for p in tok.split("/") if len(p) >= 12]  # URL path segments
+    found = B64_TOKEN_RE.findall(text)
+    found += [p for tok in found if "/" in tok for p in tok.split("/") if len(p) >= 12]  # URL path segments
+    tokens = _budgeted(found, budget)
     for tok in tokens:
         if not (re.search(r"[0-9+/=_-]", tok) or re.search(r"[a-z][A-Z]|[A-Z][a-z][A-Z]", tok)):
             continue  # an ordinary long word
@@ -214,7 +230,7 @@ def decoded_views(text: str, limit: int = 20) -> str:
             if s and len(s) >= 4:
                 out.append(s)
                 break
-    for tok in HEX_TOKEN_RE.findall(text)[:limit]:
+    for tok in _budgeted(HEX_TOKEN_RE.findall(text), budget):
         s = _printable(bytes.fromhex(tok))
         if s:
             out.append(s)

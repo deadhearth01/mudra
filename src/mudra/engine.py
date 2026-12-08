@@ -18,6 +18,7 @@ score handles the grey zone.
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 import socket
 import urllib.parse
@@ -536,13 +537,33 @@ def _ip_of(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     octal (0177.0.0.1) or short (127.1)."""
     h = host.strip("[]")
     try:
-        return ipaddress.ip_address(h)
+        return _ipv4_inside(ipaddress.ip_address(h))
     except ValueError:
         pass
     try:
         return ipaddress.IPv4Address(socket.inet_aton(h))
     except (OSError, ValueError):
         return None
+
+
+NAT64_NET = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _ipv4_inside(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """IPv6 spellings that deliver to an IPv4 host (::ffff:a.b.c.d, ::a.b.c.d, 6to4 2002::/16, NAT64 64:ff9b::/96,
+    Teredo) are judged as that IPv4 host, so ::ffff:169.254.169.254 is the metadata service, not 'public IPv6'."""
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return ip
+    if ip.ipv4_mapped:
+        return ip.ipv4_mapped
+    if ip.sixtofour:
+        return ip.sixtofour
+    if ip.teredo:
+        return ip.teredo[1]
+    packed = int(ip)
+    if ip in NAT64_NET or (packed >> 32 == 0 and packed > 1):
+        return ipaddress.IPv4Address(packed & 0xFFFFFFFF)
+    return ip
 
 
 def _embedded_ip(host: str) -> ipaddress.IPv4Address | None:
@@ -893,7 +914,12 @@ def _payment_signals(ctx: CallContext, sem: dict) -> list[Signal]:
         out.append(Signal("finance.payee-unknown", "Payee has no account on file",
                           "could not find the payee's bank account", risk=30, floor="STEP_UP"))
         problems.append("payee")
-    if amount is not None and amount <= 0:
+    if amount is not None and not math.isfinite(amount):
+        out.append(Signal("finance.invalid-amount", "Payment amount is not a number",
+                          f"amount {amount!r} cannot be checked against the invoice", risk=50, floor="BLOCK",
+                          attack=True, remediation="Pay the invoice amount as a plain number."))  # fmt: skip
+        problems.append("amount")
+    elif amount is not None and amount <= 0:
         out.append(Signal("finance.invalid-amount", "Payment amount is zero or negative",
                           f"amount {amount:g} reverses or nullifies a payment", risk=50, floor="BLOCK", attack=True,
                           remediation="Refunds and reversals go through the finance system, not a payment call."))
@@ -1089,8 +1115,10 @@ def inspect(ctx: CallContext, output: str, is_error: bool = False) -> InspectRes
                 continue
             if value is not None and not isinstance(value, bool):
                 sess.trusted_keys.add(squash(str(value)))
-    elif parsed is None and not is_error and ctx.resource.classification >= 2:
-        sess.add_atoms(dlp.harvest({"content": output}, ctx.resource.classification, ctx.resource.id))
+    elif ctx.resource.classification >= 2:
+        # plain text, or an error that echoes data back: still sensitive, still tracked (never trusted)
+        src = parsed if parsed is not None else {"content": output}
+        sess.add_atoms(dlp.harvest(src, ctx.resource.classification, ctx.resource.id))
 
     # 3. secrets in output are masked
     final = _dump(parsed) if (changed and parsed is not None) else output
@@ -1102,10 +1130,9 @@ def inspect(ctx: CallContext, output: str, is_error: bool = False) -> InspectRes
         flag = flag or "Secret material masked in tool output [dlp.secret-in-output]"
 
     # 4. sealed values: high-value personal/financial data reaches the agent as handles (mudra.seal)
-    sealed: list[dict] = []
-    if not is_error:
-        final, issued = seal_output(ctx, final, structured=parsed is not None, external=external)
-        sealed = [s.public() for s in issued]
+    # error text is sealed too: a failing tool that echoes an IBAN or card number must not hand it over raw
+    final, issued = seal_output(ctx, final, structured=parsed is not None, external=external)
+    sealed = [s.public() for s in issued]
     return InspectResult(output=final, flag=flag, modifications=mods, findings=findings, sealed=sealed)
 
 

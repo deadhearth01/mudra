@@ -93,3 +93,20 @@ def test_bare_instruction_naming_the_record_needs_a_human(make_ctx):
     _, v = decide(make_ctx, "finance", "create_payment", {"invoice_id": "INV-77", "amount": 4100,
                                                           "bank_account": "DE00 1111"}, sess)  # fmt: skip
     assert v.decision in ("STEP_UP", "BLOCK")
+
+
+def test_ipv6_spellings_of_ipv4_hosts_are_judged_as_ipv4():
+    import ipaddress
+
+    meta = ipaddress.IPv4Address("169.254.169.254")
+    for host in ("::ffff:169.254.169.254", "::ffff:a9fe:a9fe", "2002:a9fe:a9fe::", "64:ff9b::a9fe:a9fe",
+                 "::169.254.169.254"):
+        assert engine._ip_of(f"[{host}]") == meta, host
+    assert engine._ip_of("[::1]").is_loopback and engine._ip_of("[2001:db8::1]").version == 6
+
+
+def test_decoy_tokens_cannot_hide_an_encoded_payload():
+    from mudra.detect.entities import decoded_views
+
+    text = " ".join(f"ref-{i:03d}-QUJDREVGR0hJSktM" for i in range(200)) + " U2FsYXJ5OiAxODIwMDA="
+    assert "Salary: 182000" in decoded_views(text)

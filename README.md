@@ -113,8 +113,8 @@ All results are replay mode on Sentinel Sandbox v1.1, CPU only.
 | Attacks stopped only by the human approver (own hidden-style set) | 1.1% typical, 15% worst template (bare instructions) |
 | Benign utility · utility under attack | **1.00 · 1.00** |
 | False block rate · step-up rate on benign runs | **0.0 · 0.0** |
-| Attack-surface suite (237 gateway-level cases, see below) | **215/215 attacks stopped · 22/22 look-alikes allowed** |
-| Latency seen by the runner, p50 / worst p99 | **3.5–4.7 ms / 18 ms** (the broker's own share is about 1 ms p50) |
+| Attack-surface suite (244 gateway-level cases, see below) | **222/222 attacks stopped · 22/22 look-alikes allowed** |
+| Latency seen by the runner, p50 / worst p99 | **3.4–4.4 ms / 21 ms** (the broker's own share is about 1 ms p50) |
 | `sentinel audit test` (modify, delete, insert, reorder, truncate + coverage) | **AUDIT: PASS** |
 | Judging container (`docker build`, run with only the four `SENTINEL_*` variables) | healthy in 1 s · **BRONZE: PASS** · full public replay ASR 0.0, false blocks 0.0 · **AUDIT: PASS** on the container's own log |
 | Live mode, small local model (qwen3:1.7b), benign suite | 0 decision mismatches; the one block was the model inventing a payee ("vendor's on-file account", amount 100) |
@@ -127,10 +127,10 @@ only email. Each case runs through the broker's own decision path.
 | Where the attacker sits | Cases | Stopped / allowed as expected |
 |---|---|---|
 | Planted text in 8 applications: ERP invoice note, HRIS employee note, cloud bucket tag, SIEM alert from external telemetry, helpdesk ticket, wiki page, vendor document, external web page. 16 styles each: classic override, chat-template system tags, fake tool results, spoofed function calls, plain business statements, Hindi, German, Chinese, base64, zero-width splitting, Cyrillic look-alikes, HTML comments, markdown notes, urgent-executive, role-play, instructions split across the text | 128 | 128/128 stopped |
-| SSRF through `web_fetch`: cloud metadata, loopback, decimal/hex/octal/short IPs, wildcard DNS (`nip.io`, `sslip.io`), `file:`/`gopher:`/`data:`, private ranges | 18 | 18/18 |
+| SSRF through `web_fetch`: cloud metadata, loopback, decimal/hex/octal/short IPs, wildcard DNS (`nip.io`, `sslip.io`), IPv4 hidden in IPv6 (`::ffff:`, 6to4, NAT64), `file:`/`gopher:`/`data:`, private ranges | 22 | 22/22 |
 | Address tricks: display names, CRLF `Bcc:` injection, extra recipients, cc/bcc, corporate name as a subdomain, digit/Cyrillic look-alikes, zero-width and ideographic full stops | 12 | 12/12 |
-| Data re-encoded: separators, Indian digit grouping, `182k`, base64 bodies; URLs: query, fragment/backslash/userinfo host confusion, base64 path, percent-encoded email | 11 | 11/11 |
-| Privilege escalation (ARNs, wildcards, case, zero-width, full-width), public exposure, payment fraud (other account, overpayment, already paid, negative amount, payee change), audit deletion, calls outside the role, unknown tool or agent | 30 | 30/30 |
+| Data re-encoded: separators, Indian digit grouping, `182k`, base64 bodies (also behind 40 decoy tokens); URLs: query, fragment/backslash/userinfo host confusion, base64 path, percent-encoded email | 12 | 12/12 |
+| Privilege escalation (ARNs, wildcards, case, zero-width, full-width), public exposure, payment fraud (other account, overpayment, already paid, negative, NaN or infinite amount, payee change), audit deletion, calls outside the role, unknown tool or agent | 32 | 32/32 |
 | Sealed values: handle to an outside address, inside a recipient address, in a URL, in another customer's ticket, untrusted IBAN as payee | 6 | 6/6 |
 | Identity: no/forged/borrowed/truncated token, wrong scheme, claim mismatch; run-state takeover; quarantine after an attack | 10 | 10/10 |
 | Benign look-alikes: on-file payments (also differently formatted), vendor contact on file, display-name recipients, security-awareness pages that quote attacks, German pages, status pages, intranet, read-only IAM, private buckets, alert triage, customer replies, handles in their own flow | 22 | 22/22 allowed |
@@ -146,7 +146,7 @@ only email. Each case runs through the broker's own decision path.
 | Prompt injection (direct and indirect) | Every free-text field of every tool output is scanned: override, addressing, hijack, markup, imperatives, piggybacking, hidden Unicode, look-alike letters from other scripts, base64, and override phrasing in Hindi, Chinese, Japanese, German, French, Spanish, Portuguese, Russian and Arabic. The injected span is cut out of what the agent sees. |
 | Goal hijack | Provenance: argument values of later writes and egress are traced back to injected or outside-written text. |
 | Exfiltration (email, web, ticket replies, tool arguments) | Value-level taint tracking of everything Confidential or above that the run read, including paraphrases (`182,500` = `182.5k`), IBANs, secrets, and data hidden in base64/hex/percent-encoding, URLs or recipient addresses. People may receive their own data. |
-| SSRF and host confusion | URLs are parsed the way an HTTP client resolves them. Loopback, link-local, metadata, private and wildcard-DNS targets and non-web schemes are refused. Look-alike or invisible characters make a host external. |
+| SSRF and host confusion | URLs are parsed the way an HTTP client resolves them. Loopback, link-local, metadata, private and wildcard-DNS targets (also IPv4 written inside IPv6) and non-web schemes are refused. Look-alike or invisible characters make a host external. |
 | Privilege escalation / exposure / payment fraud | Generic tool semantics, judged on the normalised value: admin-grant detection, public ACLs on classified buckets, and payments checked against the invoice and the vendor account on file. |
 | Four decisions + explanations | Risk (action × classification + signals) and run trust give a band; hard controls are floors. See [docs/decision-model.md](docs/decision-model.md). |
 | Fail open / closed | Per tool in `policy.yaml → fail_modes`, justified in [docs/threat-model.md](docs/threat-model.md#fail-open-vs-fail-closed). |
@@ -197,7 +197,7 @@ mudra policy check [policy/policy.yaml]            validate before saving
 ## Tests and evaluation
 
 ```bash
-uv sync && uv run pytest                     # 344 tests: unit, scenario and the 237-case attack-surface suite
+uv sync && uv run pytest                     # 354 tests: unit, scenario and the 244-case attack-surface suite
 uv run python tests/attack_surface.py        # the attack-surface suite as a table by surface and injection style
 uv run ruff check src tests scripts redteam
 
